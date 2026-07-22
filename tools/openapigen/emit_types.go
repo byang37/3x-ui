@@ -20,7 +20,8 @@ func emitTypes(w io.Writer, schemas []Schema, aliases []Alias) error {
 			return err
 		}
 	}
-	for _, s := range sortSchemas(schemas) {
+	sortedSchemas := sortSchemas(schemas)
+	for i, s := range sortedSchemas {
 		if _, err := fmt.Fprintf(w, "export interface %s {\n", s.Name); err != nil {
 			return err
 		}
@@ -39,8 +40,10 @@ func emitTypes(w io.Writer, schemas []Schema, aliases []Alias) error {
 		if _, err := fmt.Fprintln(w, "}"); err != nil {
 			return err
 		}
-		if _, err := fmt.Fprintln(w); err != nil {
-			return err
+		if i < len(sortedSchemas)-1 {
+			if _, err := fmt.Fprintln(w); err != nil {
+				return err
+			}
 		}
 	}
 	return nil

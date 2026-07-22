@@ -1,31 +1,24 @@
-[English](/README.md) | [فارسی](/README.fa_IR.md) | [العربية](/README.ar_EG.md) | [中文](/README.zh_CN.md) | [Español](/README.es_ES.md) | [Русский](/README.ru_RU.md)
+[English](./README.md) | [中文](./README.zh_CN.md) | [العربية](./README.ar_EG.md) | [Español](./README.es_ES.md) | [فارسی](./README.fa_IR.md) | [Русский](./README.ru_RU.md) | [Türkçe](./README.tr_TR.md)
 
-# 3X-UI Fork: multiplicador de tráfico
+# 3X-UI Fork: Multiplicador de Tráfico
 
-Este repositorio es un fork personal de 3X-UI. Sigue el proyecto upstream y este README se centra solo en las funciones principales agregadas fuera del upstream.
+Este fork personal sigue el proyecto 3X-UI upstream y documenta las funciones implementadas fuera de él.
 
-## Función principal agregada
+## Función añadida: Multiplicador de Tráfico Inbound
 
-### Multiplicador de tráfico para inbound
+- Añade un campo de multiplicador de tráfico a los formularios de crear y editar inbound.
+- El valor predeterminado es 1 y conserva el comportamiento upstream.
+- Con el valor 2, el tráfico de subida y descarga del inbound se contabiliza al doble del uso real.
+- El tráfico por cliente, la cuota restante y la comprobación de límite usan contadores ponderados.
+- El multiplicador se sincroniza con la configuración inbound de nodos remotos.
+- Los enlaces de suscripción no cambian; el uso y la cuota mostrados usan contadores de cliente ponderados.
 
-Este fork agrega un multiplicador de tráfico para los nodos inbound.
+## Instalar Este Fork
 
-- Los formularios Add Inbound y Edit Inbound incluyen un campo Traffic Multiplier.
-- El valor predeterminado es `1`, lo que mantiene el comportamiento original de conteo de tráfico.
-- Si el multiplicador se configura en `2`, el upload y download del inbound se contabilizan como el doble del uso real.
-- El upload y download de cada client dentro del inbound también se contabiliza con el multiplicador.
-- El tráfico restante del client y las comprobaciones de límite usan los valores ponderados.
-- La sincronización de inbound con remote nodes incluye el valor del multiplicador.
-- Los subscription links no cambian. El uso y el tráfico restante en la subscription se basan en los contadores ponderados de client.
+~~~bash
+bash <(curl -Ls https://raw.githubusercontent.com/byang37/3x-ui/main/install.sh)
+~~~
 
-## Instalar este fork
+## Referencia Upstream
 
-```bash
-bash <(curl -Ls https://raw.githubusercontent.com/byang37/3x-ui/master/install.sh)
-```
-
-## Referencia upstream
-
-Este fork se basa en el proyecto upstream:
-
-[MHSanaei/3x-ui](https://github.com/MHSanaei/3x-ui)
+Basado en [MHSanaei/3x-ui](https://github.com/MHSanaei/3x-ui).

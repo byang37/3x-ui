@@ -1,31 +1,24 @@
-[English](/README.md) | [فارسی](/README.fa_IR.md) | [العربية](/README.ar_EG.md) | [中文](/README.zh_CN.md) | [Español](/README.es_ES.md) | [Русский](/README.ru_RU.md)
+[English](./README.md) | [中文](./README.zh_CN.md) | [العربية](./README.ar_EG.md) | [Español](./README.es_ES.md) | [فارسی](./README.fa_IR.md) | [Русский](./README.ru_RU.md) | [Türkçe](./README.tr_TR.md)
 
-# Fork 3X-UI: ضریب ترافیک
+# فورک 3X-UI: ضریب ترافیک
 
-این مخزن یک fork شخصی از 3X-UI است. این fork با پروژه اصلی همگام می‌شود و این README فقط قابلیت‌های اصلی اضافه‌شده خارج از upstream را توضیح می‌دهد.
+این یک فورک شخصی است که با پروژه اصلی 3X-UI همگام می‌ماند و قابلیت‌های افزوده‌شده خارج از upstream را مستند می‌کند.
 
-## قابلیت اصلی اضافه‌شده
+## قابلیت افزوده‌شده: ضریب ترافیک Inbound
 
-### ضریب ترافیک برای inbound
+- فیلد ضریب ترافیک به فرم‌های افزودن و ویرایش inbound افزوده شده است.
+- مقدار پیش‌فرض 1 رفتار upstream را حفظ می‌کند.
+- با مقدار 2، ترافیک آپلود و دانلود inbound دو برابر مصرف واقعی محاسبه می‌شود.
+- ترافیک هر client، سهمیه باقی‌مانده و بررسی عبور از سقف بر اساس شمارنده‌های وزن‌دهی‌شده هستند.
+- ضریب با پیکربندی inbound گره‌های راه دور همگام می‌شود.
+- لینک‌های subscription تغییر نمی‌کنند و مقادیر نمایش‌داده‌شده از شمارنده‌های وزن‌دهی‌شده استفاده می‌کنند.
 
-این fork برای inbound node ها قابلیت ضریب ترافیک اضافه می‌کند.
+## نصب این فورک
 
-- در فرم‌های Add Inbound و Edit Inbound فیلد Traffic Multiplier اضافه شده است.
-- مقدار پیش‌فرض `1` است و رفتار اصلی شمارش ترافیک را حفظ می‌کند.
-- اگر ضریب روی `2` تنظیم شود، upload و download inbound دو برابر مصرف واقعی محاسبه می‌شوند.
-- upload و download هر client داخل inbound نیز با همین ضریب محاسبه می‌شود.
-- ترافیک باقی‌مانده client و بررسی عبور از محدودیت ترافیک بر اساس مقدار وزن‌دهی‌شده انجام می‌شود.
-- هنگام sync کردن inbound با remote node، مقدار ضریب هم ارسال می‌شود.
-- subscription link ها تغییر نمی‌کنند. مقدار مصرف و ترافیک باقی‌مانده در subscription بر اساس آمار وزن‌دهی‌شده client محاسبه می‌شود.
+~~~bash
+bash <(curl -Ls https://raw.githubusercontent.com/byang37/3x-ui/main/install.sh)
+~~~
 
-## نصب این fork
+## مرجع Upstream
 
-```bash
-bash <(curl -Ls https://raw.githubusercontent.com/byang37/3x-ui/master/install.sh)
-```
-
-## ارجاع به upstream
-
-این fork بر پایه پروژه اصلی زیر ساخته شده است:
-
-[MHSanaei/3x-ui](https://github.com/MHSanaei/3x-ui)
+بر پایه [MHSanaei/3x-ui](https://github.com/MHSanaei/3x-ui) است.

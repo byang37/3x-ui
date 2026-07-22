@@ -21,7 +21,8 @@ func emitZod(w io.Writer, schemas []Schema, aliases []Alias) error {
 		}
 	}
 
-	for _, s := range sortSchemas(schemas) {
+	sortedSchemas := sortSchemas(schemas)
+	for i, s := range sortedSchemas {
 		if _, err := fmt.Fprintf(w, "export const %sSchema = z.object({\n", s.Name); err != nil {
 			return err
 		}
@@ -36,7 +37,11 @@ func emitZod(w io.Writer, schemas []Schema, aliases []Alias) error {
 		if _, err := fmt.Fprintln(w, "});"); err != nil {
 			return err
 		}
-		if _, err := fmt.Fprintf(w, "export type %s = z.infer<typeof %sSchema>;\n\n", s.Name, s.Name); err != nil {
+		suffix := "\n\n"
+		if i == len(sortedSchemas)-1 {
+			suffix = "\n"
+		}
+		if _, err := fmt.Fprintf(w, "export type %s = z.infer<typeof %sSchema>;%s", s.Name, s.Name, suffix); err != nil {
 			return err
 		}
 	}

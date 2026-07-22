@@ -1,31 +1,24 @@
-[English](/README.md) | [فارسی](/README.fa_IR.md) | [العربية](/README.ar_EG.md) | [中文](/README.zh_CN.md) | [Español](/README.es_ES.md) | [Русский](/README.ru_RU.md)
+[English](./README.md) | [中文](./README.zh_CN.md) | [العربية](./README.ar_EG.md) | [Español](./README.es_ES.md) | [فارسی](./README.fa_IR.md) | [Русский](./README.ru_RU.md) | [Türkçe](./README.tr_TR.md)
 
-# 3X-UI Fork: مضاعف الترافيك
+# 3X-UI Fork: مضاعف حركة المرور
 
-هذا المستودع هو fork شخصي من 3X-UI. يتابع المشروع الأصلي، وهذا README يشرح فقط الوظيفة الأساسية المضافة خارج upstream.
+هذا fork شخصي يتابع مشروع 3X-UI الأصلي، ويوثق الميزات المضافة خارج المشروع الأصلي.
 
-## الوظيفة الأساسية المضافة
+## الميزة المضافة: مضاعف حركة المرور للـ Inbound
 
-### مضاعف الترافيك للـ inbound
+- إضافة حقل مضاعف حركة المرور إلى نماذج إضافة وتعديل الـ inbound.
+- القيمة الافتراضية هي 1 وتحافظ على سلوك المشروع الأصلي.
+- عند تعيين القيمة إلى 2، تُحتسب حركة الرفع والتنزيل للـ inbound بضعف الاستخدام الفعلي.
+- تُستخدم العدادات الموزونة لحركة كل عميل والرصيد المتبقي وفحص تجاوز الحصة.
+- تُزامن قيمة المضاعف مع إعدادات الـ inbound في العقد البعيدة.
+- لا تتغير روابط الاشتراك؛ ويستخدم العرض فيها عدادات العميل الموزونة.
 
-هذا fork يضيف مضاعف ترافيك لعقد inbound.
+## تثبيت هذا Fork
 
-- نماذج Add Inbound و Edit Inbound تحتوي على حقل Traffic Multiplier.
-- القيمة الافتراضية هي `1`، وهذا يحافظ على سلوك حساب الترافيك الأصلي.
-- عند ضبط المضاعف على `2`، يتم حساب upload و download للـ inbound بضعف الاستخدام الفعلي.
-- يتم حساب upload و download لكل client داخل inbound بنفس المضاعف.
-- الترافيك المتبقي للـ client وفحص تجاوز الحد يستخدمان القيم الموزونة.
-- مزامنة inbound مع remote nodes ترسل قيمة المضاعف أيضًا.
-- subscription links لا تتغير. استخدام الترافيك والمتبقي في subscription يعتمدان على عدادات client الموزونة.
+~~~bash
+bash <(curl -Ls https://raw.githubusercontent.com/byang37/3x-ui/main/install.sh)
+~~~
 
-## تثبيت هذا fork
+## مرجع المشروع الأصلي
 
-```bash
-bash <(curl -Ls https://raw.githubusercontent.com/byang37/3x-ui/master/install.sh)
-```
-
-## مرجع upstream
-
-هذا fork مبني على المشروع الأصلي:
-
-[MHSanaei/3x-ui](https://github.com/MHSanaei/3x-ui)
+مبني على [MHSanaei/3x-ui](https://github.com/MHSanaei/3x-ui).

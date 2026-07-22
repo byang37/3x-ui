@@ -1,9 +1,19 @@
 # Ignore editor and IDE settings
 .idea/
 .vscode/
-.claude/
+.cursor/
+.claude/*
 .cache/
 .sync*
+.gocache/
+.gomodcache/
+.npm-cache/
+
+# Local fork maintenance files
+docs/feature/
+docs/news/
+tests/
+codex/
 
 # Ignore log files
 *.log
@@ -15,19 +25,16 @@ tmp/
 # Ignore build and distribution directories
 backup/
 bin/
+x-ui/
 dist/
-!web/dist/
-web/dist/*
-!web/dist/.gitkeep
+!internal/web/dist/
+internal/web/dist/*
+!internal/web/dist/.gitkeep
 release/
 node_modules/
 
 # Ignore compiled binaries
 main
-
-# Ignore script and executable files
-/release.sh
-/x-ui
 
 # Ignore OS specific files
 .DS_Store
@@ -38,14 +45,11 @@ Thumbs.db
 x-ui.db
 x-ui.db-shm
 x-ui.db-wal
+system_metrics.gob
+*.dump
 
 # Ignore Docker specific files
 docker-compose.override.yml
 
 # Ignore .env (Environment Variables) file
 .env
-
-# Ignore local codex memory and local test artifacts
-docs/
-tests/
-codex/
