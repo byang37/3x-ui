@@ -589,6 +589,22 @@ export const sections: readonly Section[] = [
       },
       {
         method: 'GET',
+        path: '/panel/api/clients/:clientId/destinations',
+        summary: 'Return approximate local-Xray destination traffic for one client. Domain names are preferred when sniffing exposes them; otherwise the target IP or an unknown bucket is returned. Data is retained for 30 days with tiered aggregation.',
+        params: [
+          { name: 'clientId', in: 'path', type: 'integer', desc: 'Stable numeric client ID.' },
+          { name: 'range', in: 'query', type: 'string', desc: '24h | 7d | 30d. Defaults to 24h.' },
+          { name: 'type', in: 'query', type: 'string', desc: 'all | domain | ip | unknown. Defaults to all.' },
+          { name: 'search', in: 'query', type: 'string', desc: 'Literal case-insensitive domain/IP substring, capped at 253 bytes.' },
+          { name: 'sort', in: 'query', type: 'string', desc: 'actual | billed | connections | lastSeen | target.' },
+          { name: 'order', in: 'query', type: 'string', desc: 'asc | desc.' },
+          { name: 'page', in: 'query', type: 'integer', desc: '1-indexed page number.' },
+          { name: 'pageSize', in: 'query', type: 'integer', desc: 'Rows per page, capped at 100.' },
+        ],
+        response: '{\n  "success": true,\n  "obj": {\n    "items": [{ "target": "example.com", "targetType": "domain", "actualUp": 1024, "actualDown": 2048, "billedUp": 2048, "billedDown": 4096, "connectionCount": 3, "lastSeen": 1786346400 }],\n    "total": 1,\n    "page": 1,\n    "pageSize": 20,\n    "range": "24h",\n    "granularities": ["five_minute"],\n    "approximate": true,\n    "summary": { "attributedActual": 3072, "unknownActual": 0, "domainConnectionRate": 1, "domainByteRate": 1 },\n    "collector": { "configured": true, "available": true, "lastError": "" }\n  }\n}',
+      },
+      {
+        method: 'GET',
         path: '/panel/api/clients/get/tgId/:tgId',
         summary: 'Fetch clients by Telegram user ID. Returns an array since multiple clients can share the same Telegram ID.',
         params: [
