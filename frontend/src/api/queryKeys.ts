@@ -33,6 +33,8 @@ export const keys = {
     activeInbounds: () => ['clients', 'activeInbounds'] as const,
     lastOnline: () => ['clients', 'lastOnline'] as const,
     groups: () => ['clients', 'groups'] as const,
+    destinationTraffic: (clientId: number, params: unknown) =>
+      ['clients', 'destinationTraffic', clientId, params] as const,
   },
   xray: {
     root: () => ['xray'] as const,

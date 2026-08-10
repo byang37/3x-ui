@@ -111,6 +111,62 @@ export const ClientHydrateSchema = z.object({
   externalLinks: ExternalLinkListSchema.optional(),
 });
 
+export const DestinationRangeSchema = z.enum(['24h', '7d', '30d']);
+export const DestinationTypeFilterSchema = z.enum(['all', 'domain', 'ip', 'unknown']);
+export const DestinationSortSchema = z.enum(['actual', 'billed', 'connections', 'lastSeen', 'target']);
+export const DestinationSortOrderSchema = z.enum(['asc', 'desc']);
+
+export const ClientDestinationItemSchema = z.object({
+  target: z.string(),
+  targetType: z.enum(['domain', 'ip', 'unknown']),
+  actualUp: z.number(),
+  actualDown: z.number(),
+  billedUp: z.number(),
+  billedDown: z.number(),
+  connectionCount: z.number(),
+  lastSeen: z.number(),
+});
+
+const nullableDestinationItems = z.array(ClientDestinationItemSchema).nullable().transform((v) => v ?? []);
+const nullableGranularities = z.array(z.enum(['five_minute', 'hour', 'day'])).nullable().transform((v) => v ?? []);
+
+export const ClientDestinationPageSchema = z.object({
+  items: nullableDestinationItems,
+  total: z.number(),
+  page: z.number(),
+  pageSize: z.number(),
+  range: DestinationRangeSchema,
+  granularities: nullableGranularities,
+  approximate: z.boolean(),
+  summary: z.object({
+    actualUp: z.number(),
+    actualDown: z.number(),
+    billedUp: z.number(),
+    billedDown: z.number(),
+    attributedActual: z.number(),
+    unknownActual: z.number(),
+    domainConnectionRate: z.number(),
+    domainByteRate: z.number(),
+  }),
+  collector: z.object({
+    configured: z.boolean(),
+    available: z.boolean(),
+    lastError: z.string(),
+    parsedLines: z.number().optional().default(0),
+    rejectedLines: z.number().optional().default(0),
+    unknownClients: z.number().optional().default(0),
+    domainObservations: z.number().optional().default(0),
+    ipObservations: z.number().optional().default(0),
+    droppedObservations: z.number().optional().default(0),
+    attributedBytes: z.number().optional().default(0),
+    unknownBytes: z.number().optional().default(0),
+    flushFailures: z.number().optional().default(0),
+    compactionFailures: z.number().optional().default(0),
+    lastObservation: z.number().optional().default(0),
+    lastFlush: z.number().optional().default(0),
+  }),
+});
+
 export const BulkAdjustResultSchema = z.object({
   adjusted: z.number(),
   skipped: z
@@ -250,6 +306,12 @@ export type ExternalLink = z.infer<typeof ExternalLinkSchema>;
 export type ClientsSummary = z.infer<typeof ClientsSummarySchema>;
 export type ClientPageResponse = z.infer<typeof ClientPageResponseSchema>;
 export type ClientHydrate = z.infer<typeof ClientHydrateSchema>;
+export type DestinationRange = z.infer<typeof DestinationRangeSchema>;
+export type DestinationTypeFilter = z.infer<typeof DestinationTypeFilterSchema>;
+export type DestinationSort = z.infer<typeof DestinationSortSchema>;
+export type DestinationSortOrder = z.infer<typeof DestinationSortOrderSchema>;
+export type ClientDestinationItem = z.infer<typeof ClientDestinationItemSchema>;
+export type ClientDestinationPage = z.infer<typeof ClientDestinationPageSchema>;
 export type BulkAdjustResult = z.infer<typeof BulkAdjustResultSchema>;
 export type BulkDeleteResult = z.infer<typeof BulkDeleteResultSchema>;
 export type BulkSetEnableResult = z.infer<typeof BulkSetEnableResultSchema>;
