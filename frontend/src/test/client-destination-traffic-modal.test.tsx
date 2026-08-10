@@ -1,9 +1,11 @@
 import { fireEvent, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import i18next from 'i18next';
 
 import ClientDestinationTrafficModal from '@/pages/clients/ClientDestinationTrafficModal';
 import ClientInfoModal from '@/pages/clients/ClientInfoModal';
 import { renderWithProviders } from '@/test/test-utils';
+import zhCN from '../../../internal/web/translation/zh-CN.json';
 
 const hookState = vi.hoisted(() => ({
   data: undefined as Record<string, unknown> | undefined,
@@ -68,7 +70,9 @@ function lastParams() {
   return hookState.calls.at(-1)?.[1];
 }
 
-beforeEach(() => {
+beforeEach(async () => {
+  i18next.addResourceBundle('zh-CN', 'translation', zhCN, true, true);
+  await i18next.changeLanguage('en-US');
   hookState.data = page();
   hookState.loading = false;
   hookState.fetching = false;
@@ -87,13 +91,13 @@ describe('ClientDestinationTrafficModal', () => {
       <ClientDestinationTrafficModal open clientId={42} clientEmail="alice" onOpenChange={vi.fn()} />,
     );
 
-    expect(screen.getByRole('dialog', { name: /pages.clients.destinationDialogLabel/ })).toBeTruthy();
+    expect(screen.getByRole('dialog', { name: /Client destination traffic details/ })).toBeTruthy();
     expect((document.querySelector('.client-destination-modal') as HTMLElement).style.width).toBe('900px');
     expect(screen.getByText('example.com')).toBeTruthy();
     expect(screen.getByText('203.0.113.7')).toBeTruthy();
-    expect(screen.getAllByText('pages.clients.unknown').length).toBeGreaterThan(0);
-    expect(screen.getAllByText('pages.clients.actualTraffic').length).toBeGreaterThan(0);
-    expect(screen.getAllByText('pages.clients.billedTraffic').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('Unknown').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('Actual traffic').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('Billed traffic').length).toBeGreaterThan(0);
     expect(screen.getByText('75.0%')).toBeTruthy();
     expect(lastParams()).toMatchObject({
       range: '24h', type: 'all', search: '', sort: 'actual', order: 'desc', page: 1,
@@ -105,15 +109,15 @@ describe('ClientDestinationTrafficModal', () => {
       <ClientDestinationTrafficModal open clientId={42} clientEmail="alice" onOpenChange={vi.fn()} />,
     );
 
-    fireEvent.click(screen.getByText('pages.clients.range7d'));
+    fireEvent.click(screen.getByText('7 days'));
     await waitFor(() => expect(lastParams()).toMatchObject({ range: '7d', page: 1 }));
 
-    const search = screen.getByPlaceholderText('pages.clients.searchDestination');
+    const search = screen.getByPlaceholderText('Search domain or IP');
     fireEvent.change(search, { target: { value: '  example.com  ' } });
     fireEvent.keyDown(search, { key: 'Enter', code: 'Enter' });
     await waitFor(() => expect(lastParams()).toMatchObject({ search: 'example.com', page: 1 }));
 
-    fireEvent.click(screen.getByRole('button', { name: 'pages.clients.refresh' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
     expect(hookState.refetch).toHaveBeenCalledTimes(1);
   });
 
@@ -130,10 +134,21 @@ describe('ClientDestinationTrafficModal', () => {
       <ClientDestinationTrafficModal open clientId={42} clientEmail="alice" onOpenChange={vi.fn()} />,
     );
 
-    expect(screen.getByText('pages.clients.accessLogUnavailable')).toBeTruthy();
-    expect(screen.getByText('pages.clients.noDestinationData')).toBeTruthy();
-    expect(screen.getByText('pages.clients.destinationLoadError')).toBeTruthy();
-    expect(screen.getByText('pages.clients.sniffingHint')).toBeTruthy();
+    expect(screen.getByText('The Xray access log is not configured or is currently unavailable.')).toBeTruthy();
+    expect(screen.getByText('No destination traffic data yet.')).toBeTruthy();
+    expect(screen.getByText('Failed to load destination traffic data.')).toBeTruthy();
+    expect(screen.getByText(/Domain recognition depends on the Xray sniffing configuration/)).toBeTruthy();
+  });
+
+  it('renders representative labels in Simplified Chinese', async () => {
+    await i18next.changeLanguage('zh-CN');
+    renderWithProviders(
+      <ClientDestinationTrafficModal open clientId={42} clientEmail="alice" onOpenChange={vi.fn()} />,
+    );
+
+    expect(screen.getByRole('dialog', { name: /客户端访问目标流量详情/ })).toBeTruthy();
+    expect(screen.getAllByText('实际流量').length).toBeGreaterThan(0);
+    expect(screen.getByPlaceholderText('搜索域名或 IP')).toBeTruthy();
   });
 });
 
@@ -152,11 +167,11 @@ describe('ClientInfoModal destination entry', () => {
     const trafficLabel = screen.getByText('Traffic');
     const trafficRow = trafficLabel.closest('tr');
     const destinationRow = trafficRow?.nextElementSibling;
-    expect(destinationRow?.textContent).toContain('pages.clients.destinationTraffic');
+    expect(destinationRow?.textContent).toContain('Destination traffic');
     expect(destinationRow?.textContent).toContain('3');
     expect(destinationRow?.textContent).toContain('75.0%');
 
-    fireEvent.click(screen.getByRole('button', { name: /pages.clients.viewDestinationTraffic/ }));
+    fireEvent.click(screen.getByRole('button', { name: /View details/ }));
     await waitFor(() => {
       expect(hookState.calls.some(([, params, enabled]) => params.pageSize === 20 && enabled)).toBe(true);
     });

@@ -115,7 +115,7 @@ export default function ClientDestinationTrafficModal({
       render: (value: number) => SizeFormatter.sizeFormat(value),
     },
     {
-      title: t('pages.clients.actualTraffic'),
+      title: <Tooltip title={t('pages.clients.totalTraffic')}>{t('pages.clients.actualTraffic')}</Tooltip>,
       key: 'actual',
       sorter: true,
       sortOrder: sort === 'actual' ? (order === 'asc' ? 'ascend' : 'descend') : null,
@@ -127,7 +127,7 @@ export default function ClientDestinationTrafficModal({
       sorter: true,
       sortOrder: sort === 'billed' ? (order === 'asc' ? 'ascend' : 'descend') : null,
       render: (_value, item) => (
-        <Tooltip title={`${t('pages.clients.upload')}: ${SizeFormatter.sizeFormat(item.billedUp)} / ${t('pages.clients.download')}: ${SizeFormatter.sizeFormat(item.billedDown)}`}>
+        <Tooltip title={`${t('pages.clients.showTrafficDetails')}: ${t('pages.clients.upload')} ${SizeFormatter.sizeFormat(item.billedUp)} / ${t('pages.clients.download')} ${SizeFormatter.sizeFormat(item.billedDown)}`}>
           <span>{SizeFormatter.sizeFormat(item.billedUp + item.billedDown)}</span>
         </Tooltip>
       ),

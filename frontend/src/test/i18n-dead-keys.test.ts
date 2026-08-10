@@ -51,6 +51,17 @@ function collectSources(dir: string, exts: string[], out: string[]): void {
   }
 }
 
+const requiredDestinationKeys = [
+  'destinationTraffic', 'viewDestinationTraffic', 'destinationCount', 'destination',
+  'destinationType', 'domain', 'ip', 'unknown', 'allTypes', 'range24h', 'range7d',
+  'range30d', 'actualTraffic', 'billedTraffic', 'attributedTraffic', 'unknownTraffic',
+  'upload', 'download', 'totalTraffic', 'connections', 'lastSeen',
+  'domainConnectionRate', 'domainByteRate', 'searchDestination',
+  'approximateTrafficHint', 'sniffingHint', 'accessLogUnavailable',
+  'noDestinationData', 'destinationLoadError', 'refresh', 'retry',
+  'showTrafficDetails', 'destinationDialogLabel',
+].map((key) => `pages.clients.${key}`);
+
 describe('i18n keys', () => {
   const enUS = JSON.parse(readFileSync(join(translationDir, 'en-US.json'), 'utf8'));
   const enKeys = flattenKeys(enUS);
@@ -87,5 +98,10 @@ describe('i18n keys', () => {
       expect(missing, `${file} is missing keys:\n  ${missing.join('\n  ')}`).toEqual([]);
       expect(orphans, `${file} has keys absent from en-US:\n  ${orphans.join('\n  ')}`).toEqual([]);
     }
+  });
+
+  it('contains every client destination traffic label', () => {
+    const enSet = new Set(enKeys);
+    expect(requiredDestinationKeys.filter((key) => !enSet.has(key))).toEqual([]);
   });
 });
