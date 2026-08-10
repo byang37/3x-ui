@@ -5876,6 +5876,146 @@
         }
       }
     },
+    "/panel/api/clients/{clientId}/destinations": {
+      "get": {
+        "tags": [
+          "Clients"
+        ],
+        "summary": "Return approximate local-Xray destination traffic for one client. Domain names are preferred when sniffing exposes them; otherwise the target IP or an unknown bucket is returned. Data is retained for 30 days with tiered aggregation.",
+        "operationId": "get_panel_api_clients_clientId_destinations",
+        "parameters": [
+          {
+            "name": "clientId",
+            "in": "path",
+            "required": true,
+            "description": "Stable numeric client ID.",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "range",
+            "in": "query",
+            "required": true,
+            "description": "24h | 7d | 30d. Defaults to 24h.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "type",
+            "in": "query",
+            "required": true,
+            "description": "all | domain | ip | unknown. Defaults to all.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "required": true,
+            "description": "Literal case-insensitive domain/IP substring, capped at 253 bytes.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "required": true,
+            "description": "actual | billed | connections | lastSeen | target.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "order",
+            "in": "query",
+            "required": true,
+            "description": "asc | desc.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": true,
+            "description": "1-indexed page number.",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "pageSize",
+            "in": "query",
+            "required": true,
+            "description": "Rows per page, capped at 100.",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                },
+                "example": {
+                  "success": true,
+                  "obj": {
+                    "items": [
+                      {
+                        "target": "example.com",
+                        "targetType": "domain",
+                        "actualUp": 1024,
+                        "actualDown": 2048,
+                        "billedUp": 2048,
+                        "billedDown": 4096,
+                        "connectionCount": 3,
+                        "lastSeen": 1786346400
+                      }
+                    ],
+                    "total": 1,
+                    "page": 1,
+                    "pageSize": 20,
+                    "range": "24h",
+                    "granularities": [
+                      "five_minute"
+                    ],
+                    "approximate": true,
+                    "summary": {
+                      "attributedActual": 3072,
+                      "unknownActual": 0,
+                      "domainConnectionRate": 1,
+                      "domainByteRate": 1
+                    },
+                    "collector": {
+                      "configured": true,
+                      "available": true,
+                      "lastError": ""
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/panel/api/clients/get/tgId/{tgId}": {
       "get": {
         "tags": [
