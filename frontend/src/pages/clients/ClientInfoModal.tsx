@@ -12,7 +12,9 @@ import { isPostQuantumLink } from '@/lib/xray/inbound-link';
 import { LinkTags, linkMetaText, parseLinkParts } from '@/lib/xray/link-label';
 import { QrPanel } from '@/pages/inbounds/qr';
 import ConfigBlock from '@/components/clients/ConfigBlock';
+import { useClientDestinationTraffic } from '@/api/queries/useClientDestinationTraffic';
 import { buildWireguardClientConfig, findWireguardInbound, isWireguardClient } from './wireguardConfig';
+import ClientDestinationTrafficModal from './ClientDestinationTrafficModal';
 import './ClientInfoModal.css';
 
 const INBOUND_PROTOCOL_COLORS: Record<string, string> = {
@@ -95,6 +97,7 @@ export default function ClientInfoModal({
   const [ipsLoading, setIpsLoading] = useState(false);
   const [ipsClearing, setIpsClearing] = useState(false);
   const [ipsModalOpen, setIpsModalOpen] = useState(false);
+  const [destinationModalOpen, setDestinationModalOpen] = useState(false);
   const [downloadingFormat, setDownloadingFormat] = useState<keyof typeof SUBSCRIPTION_DOWNLOAD_NAMES | null>(null);
 
   useEffect(() => {
@@ -102,6 +105,7 @@ export default function ClientInfoModal({
       setLinks([]);
       setClientIps([]);
       setIpsModalOpen(false);
+      setDestinationModalOpen(false);
       return;
     }
     if (!client?.subId) return;
@@ -117,6 +121,20 @@ export default function ClientInfoModal({
   }, [open, client?.subId]);
 
   const traffic = client?.traffic || null;
+  const destinationSummaryParams = useMemo(() => ({
+    range: '24h' as const,
+    type: 'all' as const,
+    search: '',
+    sort: 'actual' as const,
+    order: 'desc' as const,
+    page: 1,
+    pageSize: 1,
+  }), []);
+  const { data: destinationSummary } = useClientDestinationTraffic(
+    client?.id ?? 0,
+    destinationSummaryParams,
+    open && !!client?.id,
+  );
   const totalBytes = client?.totalGB || 0;
   const used = (traffic?.up || 0) + (traffic?.down || 0);
   const remaining = useMemo(() => {
@@ -289,6 +307,25 @@ export default function ClientInfoModal({
                     <span className="hint">
                       {SizeFormatter.sizeFormat(used)} / {totalBytes > 0 ? SizeFormatter.sizeFormat(totalBytes) : '∞'}
                     </span>
+                  </td>
+                </tr>
+                <tr>
+                  <td>{t('pages.clients.destinationTraffic')}</td>
+                  <td>
+                    <Button
+                      size="small"
+                      icon={<EyeOutlined />}
+                      aria-label={t('pages.clients.viewDestinationTraffic')}
+                      onClick={() => setDestinationModalOpen(true)}
+                    >
+                      {t('pages.clients.viewDestinationTraffic')}
+                    </Button>
+                    {destinationSummary && (
+                      <span className="hint">
+                        {destinationSummary.total} {t('pages.clients.destinationCount')}
+                        {' · '}{(destinationSummary.summary.domainConnectionRate * 100).toFixed(1)}%
+                      </span>
+                    )}
                   </td>
                 </tr>
                 <tr>
@@ -541,6 +578,13 @@ export default function ClientInfoModal({
           </>
         )}
       </Modal>
+
+      <ClientDestinationTrafficModal
+        open={destinationModalOpen && open}
+        clientId={client?.id ?? 0}
+        clientEmail={client?.email ?? ''}
+        onOpenChange={setDestinationModalOpen}
+      />
 
       <Modal
         open={ipsModalOpen}
