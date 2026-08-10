@@ -9,6 +9,7 @@
 .gocache/
 .gomodcache/
 .npm-cache/
+.worktrees/
 
 # Local fork maintenance files
 docs/feature/
