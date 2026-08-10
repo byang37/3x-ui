@@ -544,21 +544,7 @@ func (c *DestinationTrafficCollector) flushKeys(keys []destinationBucketKey) err
 			if row == nil {
 				continue
 			}
-			updates := clause.Assignments(map[string]any{
-				"actual_up":        gorm.Expr(clampedTrafficAddExpr("actual_up"), row.ActualUp, row.ActualUp),
-				"actual_down":      gorm.Expr(clampedTrafficAddExpr("actual_down"), row.ActualDown, row.ActualDown),
-				"billed_up":        gorm.Expr(clampedTrafficAddExpr("billed_up"), row.BilledUp, row.BilledUp),
-				"billed_down":      gorm.Expr(clampedTrafficAddExpr("billed_down"), row.BilledDown, row.BilledDown),
-				"connection_count": gorm.Expr(clampedTrafficAddExpr("connection_count"), row.ConnectionCount, row.ConnectionCount),
-				"last_seen":        gorm.Expr("CASE WHEN last_seen > ? THEN last_seen ELSE ? END", row.LastSeen, row.LastSeen),
-			})
-			if err := tx.Clauses(clause.OnConflict{
-				Columns: []clause.Column{
-					{Name: "client_id"}, {Name: "inbound_key"}, {Name: "bucket_start"},
-					{Name: "granularity"}, {Name: "target_type"}, {Name: "target"},
-				},
-				DoUpdates: updates,
-			}).Create(row).Error; err != nil {
+			if err := upsertClientDestinationTraffic(tx, row); err != nil {
 				return err
 			}
 		}
@@ -572,6 +558,24 @@ func (c *DestinationTrafficCollector) flushKeys(keys []destinationBucketKey) err
 	}
 	c.status.LastFlush = time.Now().Unix()
 	return nil
+}
+
+func upsertClientDestinationTraffic(tx *gorm.DB, row *model.ClientDestinationTraffic) error {
+	updates := clause.Assignments(map[string]any{
+		"actual_up":        gorm.Expr(clampedTrafficAddExpr("actual_up"), row.ActualUp, row.ActualUp),
+		"actual_down":      gorm.Expr(clampedTrafficAddExpr("actual_down"), row.ActualDown, row.ActualDown),
+		"billed_up":        gorm.Expr(clampedTrafficAddExpr("billed_up"), row.BilledUp, row.BilledUp),
+		"billed_down":      gorm.Expr(clampedTrafficAddExpr("billed_down"), row.BilledDown, row.BilledDown),
+		"connection_count": gorm.Expr(clampedTrafficAddExpr("connection_count"), row.ConnectionCount, row.ConnectionCount),
+		"last_seen":        gorm.Expr("CASE WHEN last_seen > ? THEN last_seen ELSE ? END", row.LastSeen, row.LastSeen),
+	})
+	return tx.Clauses(clause.OnConflict{
+		Columns: []clause.Column{
+			{Name: "client_id"}, {Name: "inbound_key"}, {Name: "bucket_start"},
+			{Name: "granularity"}, {Name: "target_type"}, {Name: "target"},
+		},
+		DoUpdates: updates,
+	}).Create(row).Error
 }
 
 func destinationBucketStart(at time.Time) int64 {
