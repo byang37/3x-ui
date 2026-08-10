@@ -15,10 +15,15 @@ import (
 
 // XrayTrafficJob collects and processes traffic statistics from Xray, updating the database and optionally informing external APIs.
 type XrayTrafficJob struct {
-	settingService  service.SettingService
-	xrayService     service.XrayService
-	inboundService  service.InboundService
-	outboundService outbound.OutboundService
+	settingService       service.SettingService
+	xrayService          service.XrayService
+	inboundService       service.InboundService
+	outboundService      outbound.OutboundService
+	destinationCollector destinationTrafficCollector
+}
+
+type destinationTrafficCollector interface {
+	Collect([]*xray.ClientTraffic, time.Time) error
 }
 
 // clientStatsSnapshotMaxClients caps how many client_traffics rows the job
@@ -65,7 +70,14 @@ var externalInformClient = &fasthttp.Client{
 
 // NewXrayTrafficJob creates a new traffic collection job instance.
 func NewXrayTrafficJob() *XrayTrafficJob {
-	return new(XrayTrafficJob)
+	return &XrayTrafficJob{destinationCollector: service.DefaultDestinationTrafficCollector()}
+}
+
+func collectDestinationTraffic(collector destinationTrafficCollector, rows []*xray.ClientTraffic, now time.Time) error {
+	if collector == nil {
+		return nil
+	}
+	return collector.Collect(rows, now)
 }
 
 // Run collects traffic statistics from Xray, updates the database, and pushes
@@ -78,6 +90,9 @@ func (j *XrayTrafficJob) Run() {
 	traffics, clientTraffics, err := j.xrayService.GetXrayTraffic()
 	if err != nil {
 		return
+	}
+	if err := collectDestinationTraffic(j.destinationCollector, clientTraffics, time.Now().UTC()); err != nil {
+		logger.Warning("collect client destination traffic failed:", err)
 	}
 	needRestart0, clientsDisabled, err := j.inboundService.AddTraffic(traffics, clientTraffics)
 	if err != nil {

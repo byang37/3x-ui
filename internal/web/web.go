@@ -130,6 +130,14 @@ type Server struct {
 	cancel context.CancelFunc
 }
 
+var flushDestinationTraffic = service.FlushDefaultDestinationTrafficCollector
+
+func flushDestinationTrafficOnShutdown() {
+	if err := flushDestinationTraffic(); err != nil {
+		logger.Warning("flush client destination traffic on shutdown failed:", err)
+	}
+}
+
 // NewServer creates a new web server instance with a cancellable context.
 func NewServer() *Server {
 	ctx, cancel := context.WithCancel(context.Background())
@@ -686,6 +694,7 @@ func (s *Server) stop(stopXray bool, stopTgBot bool) error {
 	if s.cron != nil {
 		s.cron.Stop()
 	}
+	flushDestinationTrafficOnShutdown()
 	if s.bus != nil {
 		s.bus.Stop()
 	}
