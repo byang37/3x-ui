@@ -74,6 +74,8 @@ func allModels() []any {
 		&model.Node{},
 		&model.ApiToken{},
 		&model.ClientRecord{},
+		&model.ClientDestinationTraffic{},
+		&model.ClientDestinationLogCursor{},
 		&model.ClientInbound{},
 		&model.ClientExternalLink{},
 		&model.ClientGroup{},
