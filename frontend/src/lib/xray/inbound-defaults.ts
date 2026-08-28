@@ -4,6 +4,7 @@ import type { HttpInboundSettings } from '@/schemas/protocols/inbound/http';
 import type { HysteriaClient, HysteriaInboundSettings } from '@/schemas/protocols/inbound/hysteria';
 import type { MixedInboundSettings } from '@/schemas/protocols/inbound/mixed';
 import type { MtprotoClient, MtprotoInboundSettings } from '@/schemas/protocols/inbound/mtproto';
+import type { MieruClient, MieruInboundSettings } from '@/schemas/protocols/inbound/mieru';
 import type { ShadowsocksClient, ShadowsocksInboundSettings } from '@/schemas/protocols/inbound/shadowsocks';
 import type { TrojanClient, TrojanInboundSettings } from '@/schemas/protocols/inbound/trojan';
 import type { TunInboundSettings } from '@/schemas/protocols/inbound/tun';
@@ -232,6 +233,26 @@ export function createDefaultMtprotoClient(domain: string): Partial<MtprotoClien
   };
 }
 
+export interface MieruClientSeed extends ClientBaseSeed {
+  password?: string;
+}
+
+export function createDefaultMieruClient(seed: MieruClientSeed = {}): MieruClient {
+  return {
+    password: seed.password ?? RandomUtil.randomSeq(32),
+    ...clientBase(seed),
+  };
+}
+
+export function createDefaultMieruInboundSettings(): MieruInboundSettings {
+  return {
+    clients: [],
+    portBindings: [{ port: 443, protocol: 'TCP' }],
+    mtu: 1400,
+    userHintIsMandatory: false,
+  };
+}
+
 export function createDefaultTunnelInboundSettings(): TunnelInboundSettings {
   return {
     portMap: {},
@@ -290,7 +311,8 @@ export type AnyInboundSettings =
   | TunInboundSettings
   | TunnelInboundSettings
   | WireguardInboundSettings
-  | MtprotoInboundSettings;
+  | MtprotoInboundSettings
+  | MieruInboundSettings;
 
 export function createDefaultInboundSettings(protocol: string): AnyInboundSettings | null {
   switch (protocol) {
@@ -305,6 +327,7 @@ export function createDefaultInboundSettings(protocol: string): AnyInboundSettin
     case 'tun':         return createDefaultTunInboundSettings();
     case 'wireguard':   return createDefaultWireguardInboundSettings();
     case 'mtproto':     return createDefaultMtprotoInboundSettings();
+    case 'mieru':       return createDefaultMieruInboundSettings();
     default:            return null;
   }
 }

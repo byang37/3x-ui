@@ -3,6 +3,7 @@ import type { InboundSettings } from '@/schemas/protocols/inbound';
 import {
   HysteriaClientSchema,
   MtprotoClientSchema,
+  MieruClientSchema,
   ShadowsocksClientSchema,
   TrojanClientSchema,
   VlessClientSchema,
@@ -13,7 +14,7 @@ import type { StreamSettings } from '@/schemas/api/inbound';
 import type { Sniffing } from '@/schemas/primitives';
 import type { z } from 'zod';
 import { normalizeStreamSettingsForWire } from '@/lib/xray/stream-wire-normalize';
-import { canEnableSniffing } from '@/lib/xray/protocol-capabilities';
+import { canEnableSniffing, canEnableStream } from '@/lib/xray/protocol-capabilities';
 import { SockoptStreamSettingsSchema } from '@/schemas/protocols/stream/sockopt';
 import { XHttpStreamSettingsSchema, XHttpXmuxSchema } from '@/schemas/protocols/stream/xhttp';
 
@@ -258,6 +259,7 @@ function clientSchemaForProtocol(protocol: string): z.ZodType | null {
     case 'hysteria': return HysteriaClientSchema;
     case 'wireguard': return WireguardClientSchema;
     case 'mtproto': return MtprotoClientSchema;
+    case 'mieru': return MieruClientSchema;
     default: return null;
   }
 }
@@ -341,6 +343,7 @@ export function formValuesToWirePayload(values: InboundFormValues): WireInboundP
     streamPruned = normalizeStreamSettingsForWire(streamPruned, { side: 'inbound' });
     stripTlsCertUseFile(streamPruned);
   }
+  if (!canEnableStream({ protocol: values.protocol })) streamPruned = undefined;
   dropLegacyOptionalEmpties(settingsPruned, streamPruned);
   const payload: WireInboundPayload = {
     up: values.up,
@@ -354,7 +357,7 @@ export function formValuesToWirePayload(values: InboundFormValues): WireInboundP
     trafficResetDay: values.trafficResetDay,
     lastTrafficResetTime: values.lastTrafficResetTime,
     listen: values.listen,
-    port: values.port,
+    port: canonicalInboundPort(values),
     protocol: values.protocol,
     settings: JSON.stringify(settingsPruned),
     streamSettings: streamPruned ? JSON.stringify(streamPruned) : '',
@@ -368,4 +371,13 @@ export function formValuesToWirePayload(values: InboundFormValues): WireInboundP
   };
   if (values.nodeId != null) payload.nodeId = values.nodeId;
   return payload;
+}
+
+function canonicalInboundPort(values: InboundFormValues): number {
+  if (values.protocol !== 'mieru') return values.port;
+  const settings = values.settings as { portBindings?: { port?: number; portRange?: string }[] };
+  const first = settings.portBindings?.[0];
+  if (typeof first?.port === 'number') return first.port;
+  const start = Number(first?.portRange?.split('-', 1)[0]);
+  return Number.isInteger(start) && start > 0 ? start : values.port;
 }

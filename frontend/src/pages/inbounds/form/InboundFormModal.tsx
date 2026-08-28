@@ -61,6 +61,7 @@ import {
   HttpFields,
   HysteriaFields,
   MixedFields,
+  MieruFields,
   MtprotoFields,
   ShadowsocksFields,
   TunFields,
@@ -108,6 +109,7 @@ const NODE_ELIGIBLE_PROTOCOLS = new Set<string>([
   Protocols.SHADOWSOCKS,
   Protocols.HYSTERIA,
   Protocols.WIREGUARD,
+  Protocols.MIERU,
 ]);
 
 function isValidShareAddrInput(value: string): boolean {
@@ -451,6 +453,8 @@ export default function InboundFormModal({
             }],
           },
         });
+      } else if (next === Protocols.MIERU || next === Protocols.MTPROTO) {
+        setV('streamSettings', undefined);
       } else if (next === Protocols.WIREGUARD || next === Protocols.TUNNEL) {
         setV('streamSettings', { security: 'none' });
       } else {
@@ -586,13 +590,15 @@ export default function InboundFormModal({
         <InputNumber min={1} />
       </FormField>
 
-      <FormField
-        name="port"
-        label={t('pages.inbounds.port')}
-        rules={{ validate: rhfZodValidate(InboundFormBaseSchema.shape.port) }}
-      >
-        <InputNumber min={isUdsListen ? 0 : 1} max={65535} />
-      </FormField>
+      {protocol !== Protocols.MIERU && (
+        <FormField
+          name="port"
+          label={t('pages.inbounds.port')}
+          rules={{ validate: rhfZodValidate(InboundFormBaseSchema.shape.port) }}
+        >
+          <InputNumber min={isUdsListen ? 0 : 1} max={65535} />
+        </FormField>
+      )}
 
       <Form.Item
         label={
@@ -678,6 +684,8 @@ export default function InboundFormModal({
       {protocol === Protocols.MIXED && <MixedFields mixedUdpOn={mixedUdpOn} />}
 
       {protocol === Protocols.MTPROTO && <MtprotoFields />}
+
+      {protocol === Protocols.MIERU && <MieruFields />}
 
       {protocol === Protocols.SHADOWSOCKS && <ShadowsocksFields isSSWith2022={isSSWith2022} />}
 
@@ -972,6 +980,7 @@ export default function InboundFormModal({
                 Protocols.TUN,
                 Protocols.WIREGUARD,
                 Protocols.MTPROTO,
+                Protocols.MIERU,
               ] as string[]).includes(protocol) || isFallbackHost
                 ? [{ key: 'protocol', label: t('pages.inbounds.protocol'), children: protocolTab, forceRender: true }]
                 : []),

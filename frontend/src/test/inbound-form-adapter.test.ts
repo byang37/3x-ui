@@ -184,6 +184,25 @@ describe('transportless streamSettings (wireguard / tunnel)', () => {
 });
 
 describe('formValuesToWirePayload', () => {
+	 it('serializes Mieru without Xray stream/sniffing and derives the canonical port', () => {
+		const values = rawInboundToFormValues({
+			...vlessRow,
+			protocol: 'mieru',
+			port: 9999,
+			settings: {
+				clients: [],
+				portBindings: [{ portRange: '21000-21002', protocol: 'UDP' }],
+			},
+			streamSettings: { network: 'tcp', security: 'tls' },
+			sniffing: { enabled: true, destOverride: ['http'] },
+		});
+		const payload = formValuesToWirePayload(values);
+		expect(payload.port).toBe(21000);
+		expect(payload.streamSettings).toBe('');
+		expect(payload.sniffing).toBe('');
+		expect(JSON.parse(payload.settings)).not.toHaveProperty('outboundTag');
+	});
+
   it('stringifies settings/streamSettings/sniffing with empty-array/default pruning', () => {
     const values = rawInboundToFormValues(vlessRow);
     const payload = formValuesToWirePayload(values);
