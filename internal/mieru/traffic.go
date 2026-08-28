@@ -120,6 +120,14 @@ func (s *TrafficStore) ResetAll() {
 	s.reset(func(trafficKey) bool { return true })
 }
 
+func (s *TrafficStore) CloseClient(inboundID int, email string) {
+	s.closeMatching(func(key trafficKey) bool { return key.inboundID == inboundID && key.email == email })
+}
+
+func (s *TrafficStore) CloseInbound(inboundID int) {
+	s.closeMatching(func(key trafficKey) bool { return key.inboundID == inboundID })
+}
+
 func (s *TrafficStore) reset(match func(trafficKey) bool) {
 	s.mu.Lock()
 	for key, bucket := range s.buckets {
@@ -131,6 +139,27 @@ func (s *TrafficStore) reset(match func(trafficKey) bool) {
 		bucket.mu.Unlock()
 	}
 	s.mu.Unlock()
+}
+
+func (s *TrafficStore) closeMatching(match func(trafficKey) bool) {
+	s.mu.Lock()
+	connections := make([]net.Conn, 0)
+	for key, bucket := range s.buckets {
+		if !match(key) {
+			continue
+		}
+		bucket.mu.Lock()
+		for _, conn := range bucket.sessions {
+			if conn != nil {
+				connections = append(connections, conn)
+			}
+		}
+		bucket.mu.Unlock()
+	}
+	s.mu.Unlock()
+	for _, conn := range connections {
+		_ = conn.Close()
+	}
 }
 
 func (s *SessionCounter) AddUpload(bytes int64) {

@@ -1,0 +1,282 @@
+package mieru
+
+import (
+	"bytes"
+	"errors"
+	"io"
+	"net"
+	"sync"
+	"testing"
+	"time"
+)
+
+var errFakeServerStopped = errors.New("fake Mieru server stopped")
+
+type fakeRuntimeServer struct {
+	stop      chan struct{}
+	stopOnce  sync.Once
+	startMu   sync.Mutex
+	started   int
+	stopped   int
+	acceptErr error
+}
+
+func newFakeRuntimeServer() *fakeRuntimeServer {
+	return &fakeRuntimeServer{stop: make(chan struct{}), acceptErr: errFakeServerStopped}
+}
+
+func (s *fakeRuntimeServer) Start() error {
+	s.startMu.Lock()
+	s.started++
+	s.startMu.Unlock()
+	return nil
+}
+
+func (s *fakeRuntimeServer) Accept() (acceptedConnection, error) {
+	<-s.stop
+	return acceptedConnection{}, s.acceptErr
+}
+
+func (s *fakeRuntimeServer) Stop() error {
+	s.stopOnce.Do(func() {
+		s.startMu.Lock()
+		s.stopped++
+		s.startMu.Unlock()
+		close(s.stop)
+	})
+	return nil
+}
+
+func (s *fakeRuntimeServer) counts() (int, int) {
+	s.startMu.Lock()
+	defer s.startMu.Unlock()
+	return s.started, s.stopped
+}
+
+func TestManagerKeepsMultipleUnchangedInstances(t *testing.T) {
+	var createdMu sync.Mutex
+	created := make(map[int][]*fakeRuntimeServer)
+	factory := func(config InstanceConfig) (runtimeServer, error) {
+		server := newFakeRuntimeServer()
+		createdMu.Lock()
+		created[config.ID] = append(created[config.ID], server)
+		createdMu.Unlock()
+		return server, nil
+	}
+	manager := newManagerWithFactory(factory)
+	t.Cleanup(manager.StopAll)
+	first := managerTestConfig(9201, "first", []User{{Name: "alice", Password: "secret-a"}})
+	second := managerTestConfig(9202, "second", []User{{Name: "bob", Password: "secret-b"}})
+
+	if err := manager.Ensure(first); err != nil {
+		t.Fatalf("Ensure first: %v", err)
+	}
+	if err := manager.Ensure(second); err != nil {
+		t.Fatalf("Ensure second: %v", err)
+	}
+	if err := manager.Ensure(first); err != nil {
+		t.Fatalf("Ensure unchanged first: %v", err)
+	}
+	createdMu.Lock()
+	firstCreated, secondCreated := len(created[first.ID]), len(created[second.ID])
+	createdMu.Unlock()
+	if firstCreated != 1 || secondCreated != 1 {
+		t.Fatalf("created servers = first:%d second:%d", firstCreated, secondCreated)
+	}
+	if manager.Len() != 2 {
+		t.Fatalf("manager length = %d, want 2", manager.Len())
+	}
+}
+
+func TestManagerChangedPasswordReplacesServerAndClosesUserSessions(t *testing.T) {
+	var createdMu sync.Mutex
+	var created []*fakeRuntimeServer
+	factory := func(InstanceConfig) (runtimeServer, error) {
+		server := newFakeRuntimeServer()
+		createdMu.Lock()
+		created = append(created, server)
+		createdMu.Unlock()
+		return server, nil
+	}
+	manager := newManagerWithFactory(factory)
+	t.Cleanup(manager.StopAll)
+	before := managerTestConfig(9203, "entry", []User{{Name: "alice", Password: "old-secret"}})
+	if err := manager.Ensure(before); err != nil {
+		t.Fatalf("Ensure before: %v", err)
+	}
+	left, right := net.Pipe()
+	t.Cleanup(func() {
+		_ = left.Close()
+		_ = right.Close()
+	})
+	session := manager.traffic.Begin(before.ID, before.Tag, "alice", left)
+	t.Cleanup(session.Close)
+
+	after := before
+	after.Users = []User{{Name: "alice", Password: "new-secret"}}
+	if err := manager.Ensure(after); err != nil {
+		t.Fatalf("Ensure after: %v", err)
+	}
+	createdMu.Lock()
+	servers := append([]*fakeRuntimeServer(nil), created...)
+	createdMu.Unlock()
+	if len(servers) != 2 {
+		t.Fatalf("created %d servers, want 2", len(servers))
+	}
+	_, stopped := servers[0].counts()
+	if stopped != 1 {
+		t.Fatalf("old server stopped %d times, want 1", stopped)
+	}
+	_ = right.SetReadDeadline(time.Now().Add(time.Second))
+	if _, err := right.Read(make([]byte, 1)); err == nil {
+		t.Fatal("password change left the old user connection open")
+	}
+}
+
+func TestManagerReconcileRemovesMissingInbound(t *testing.T) {
+	servers := make(map[int]*fakeRuntimeServer)
+	manager := newManagerWithFactory(func(config InstanceConfig) (runtimeServer, error) {
+		server := newFakeRuntimeServer()
+		servers[config.ID] = server
+		return server, nil
+	})
+	t.Cleanup(manager.StopAll)
+	first := managerTestConfig(9204, "first", []User{{Name: "alice", Password: "secret-a"}})
+	second := managerTestConfig(9205, "second", []User{{Name: "bob", Password: "secret-b"}})
+	if err := manager.Reconcile([]InstanceConfig{first, second}); err != nil {
+		t.Fatalf("initial Reconcile: %v", err)
+	}
+	if err := manager.Reconcile([]InstanceConfig{first}); err != nil {
+		t.Fatalf("second Reconcile: %v", err)
+	}
+	if manager.Len() != 1 {
+		t.Fatalf("manager length = %d, want 1", manager.Len())
+	}
+	_, stopped := servers[second.ID].counts()
+	if stopped != 1 {
+		t.Fatalf("removed server stopped %d times, want 1", stopped)
+	}
+}
+
+func TestListenerAddressReplacesOnlyTheHost(t *testing.T) {
+	tests := []struct {
+		name    string
+		host    string
+		address string
+		want    string
+	}{
+		{name: "IPv4", host: "192.0.2.10", address: ":443", want: "192.0.2.10:443"},
+		{name: "IPv6", host: "2001:db8::10", address: "[::]:8443", want: "[2001:db8::10]:8443"},
+		{name: "empty host", host: "", address: ":9443", want: ":9443"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := listenerAddress(tt.host, tt.address)
+			if err != nil {
+				t.Fatalf("listenerAddress: %v", err)
+			}
+			if got != tt.want {
+				t.Fatalf("address = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+type queuedRuntimeServer struct {
+	accepted chan acceptedConnection
+	stop     chan struct{}
+	once     sync.Once
+}
+
+func (s *queuedRuntimeServer) Start() error { return nil }
+
+func (s *queuedRuntimeServer) Accept() (acceptedConnection, error) {
+	select {
+	case accepted := <-s.accepted:
+		return accepted, nil
+	case <-s.stop:
+		return acceptedConnection{}, errFakeServerStopped
+	}
+}
+
+func (s *queuedRuntimeServer) Stop() error {
+	s.once.Do(func() { close(s.stop) })
+	return nil
+}
+
+func TestInstanceAcceptLoopAttributesTrafficToAcceptedUser(t *testing.T) {
+	listener, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = listener.Close() })
+	serverErr := make(chan error, 1)
+	go func() { serverErr <- serveFakeTCPSocks(listener) }()
+
+	proxySide, clientSide := net.Pipe()
+	t.Cleanup(func() {
+		_ = proxySide.Close()
+		_ = clientSide.Close()
+	})
+	server := &queuedRuntimeServer{accepted: make(chan acceptedConnection, 1), stop: make(chan struct{})}
+	server.accepted <- acceptedConnection{
+		Conn: proxySide,
+		User: "alice",
+		Request: ProxyRequest{
+			Command: socksConnect,
+			Raw:     []byte{5, 1, 0, 1, 1, 2, 3, 4, 0, 80},
+		},
+	}
+	store := NewTrafficStore()
+	config := managerTestConfig(9206, "accepted-user", []User{{Name: "alice", Password: "secret"}})
+	endpoint := BridgeEndpoint{Host: "127.0.0.1", Port: listener.Addr().(*net.TCPAddr).Port}
+	inst, err := startInstance(config, endpoint, server, store)
+	if err != nil {
+		t.Fatalf("startInstance: %v", err)
+	}
+	t.Cleanup(inst.stop)
+
+	response := make([]byte, 10)
+	if _, err := io.ReadFull(clientSide, response); err != nil {
+		t.Fatalf("read SOCKS response: %v", err)
+	}
+	if !bytes.Equal(response, []byte{5, 0, 0, 1, 127, 0, 0, 1, 0x12, 0x34}) {
+		t.Fatalf("response = %v", response)
+	}
+	if _, err := clientSide.Write([]byte("upload")); err != nil {
+		t.Fatal(err)
+	}
+	download := make([]byte, 8)
+	if _, err := io.ReadFull(clientSide, download); err != nil {
+		t.Fatal(err)
+	}
+	_ = clientSide.Close()
+	if err := <-serverErr; err != nil {
+		t.Fatal(err)
+	}
+
+	deadline := time.Now().Add(time.Second)
+	for {
+		deltas, _ := store.Collect()
+		if len(deltas) == 1 {
+			if deltas[0].Email != "alice" || deltas[0].Up != 6 || deltas[0].Down != 8 {
+				t.Fatalf("delta = %+v", deltas[0])
+			}
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("instance did not publish attributed traffic")
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+func managerTestConfig(id int, tag string, users []User) InstanceConfig {
+	return InstanceConfig{
+		ID:           id,
+		Tag:          tag,
+		Listen:       "127.0.0.1",
+		PortBindings: []PortBinding{{Port: 443, Protocol: TransportTCP}},
+		Users:        users,
+	}
+}
