@@ -13,6 +13,7 @@ import (
 	"github.com/mhsanaei/3x-ui/v3/internal/config"
 	"github.com/mhsanaei/3x-ui/v3/internal/database/model"
 	"github.com/mhsanaei/3x-ui/v3/internal/logger"
+	"github.com/mhsanaei/3x-ui/v3/internal/mieru"
 	"github.com/mhsanaei/3x-ui/v3/internal/util/json_util"
 	"github.com/mhsanaei/3x-ui/v3/internal/xray"
 
@@ -172,7 +173,7 @@ func (s *XrayService) GetXrayConfig() (*xray.Config, error) {
 		if inbound.NodeID != nil {
 			continue
 		}
-		if inbound.Protocol == model.MTProto {
+		if inbound.Protocol == model.MTProto || inbound.Protocol == model.Mieru {
 			continue
 		}
 		settings := map[string]any{}
@@ -364,6 +365,15 @@ func (s *XrayService) GetXrayConfig() (*xray.Config, error) {
 			continue
 		}
 		injectMtprotoEgress(xrayConfig, inbound)
+	}
+	for i := range inbounds {
+		inbound := inbounds[i]
+		if inbound.Protocol != model.Mieru || !inbound.Enable || inbound.NodeID != nil {
+			continue
+		}
+		if err := injectMieruBridge(xrayConfig, inbound); err != nil {
+			return nil, err
+		}
 	}
 
 	// Wire the panel's own HTTP traffic through the configured outbound, after
@@ -593,6 +603,33 @@ func routingTagIsBalancer(routing map[string]any, tag string) bool {
 // inbound exposes for its mtg sidecar to dial Telegram through. mtg makes plain
 // TCP connections, so UDP is left off (matching the panel egress bridge).
 const mtprotoEgressSocksSettings = `{"auth":"noauth","udp":false}`
+
+const mieruBridgeSocksSettings = `{"auth":"noauth","udp":true}`
+
+var errMieruBridgeTagCollision = errors.New("mieru bridge tag collides with an xray inbound")
+
+func injectMieruBridge(cfg *xray.Config, inbound *model.Inbound) error {
+	if cfg == nil || inbound == nil || inbound.Id <= 0 || inbound.Tag == "" {
+		return fmt.Errorf("invalid mieru bridge input")
+	}
+	for i := range cfg.InboundConfigs {
+		if cfg.InboundConfigs[i].Tag == inbound.Tag {
+			return fmt.Errorf("%w: %s", errMieruBridgeTagCollision, inbound.Tag)
+		}
+	}
+	endpoint, err := mieru.BridgeFor(inbound.Id)
+	if err != nil {
+		return err
+	}
+	cfg.InboundConfigs = append(cfg.InboundConfigs, xray.InboundConfig{
+		Listen:   json_util.RawMessage(`"127.0.0.1"`),
+		Port:     endpoint.Port,
+		Protocol: "socks",
+		Settings: json_util.RawMessage(mieruBridgeSocksSettings),
+		Tag:      inbound.Tag,
+	})
+	return nil
+}
 
 // injectMtprotoEgress wires one routed mtproto inbound into the generated
 // config after any selected outbound resolves in the final target set. Invalid

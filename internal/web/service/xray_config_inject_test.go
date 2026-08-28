@@ -2,11 +2,14 @@ package service
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"testing"
 
+	"github.com/mhsanaei/3x-ui/v3/internal/database"
 	"github.com/mhsanaei/3x-ui/v3/internal/database/model"
 	xuilogger "github.com/mhsanaei/3x-ui/v3/internal/logger"
+	"github.com/mhsanaei/3x-ui/v3/internal/mieru"
 	"github.com/mhsanaei/3x-ui/v3/internal/util/json_util"
 	"github.com/mhsanaei/3x-ui/v3/internal/xray"
 
@@ -555,5 +558,85 @@ func TestInjectMtprotoEgress_BadRoutingSkips(t *testing.T) {
 	}
 	if string(cfg.RouterConfig) != `{not json` {
 		t.Fatalf("unparsable routing must be left untouched, got %s", cfg.RouterConfig)
+	}
+}
+
+func TestInjectMieruBridgeUsesLogicalTagAndUDP(t *testing.T) {
+	const inboundID = 9101
+	mieru.ReleaseBridge(inboundID)
+	t.Cleanup(func() { mieru.ReleaseBridge(inboundID) })
+	cfg := egressTestConfig()
+	inbound := &model.Inbound{Id: inboundID, Tag: "cm-entry", Protocol: model.Mieru, Enable: true}
+
+	if err := injectMieruBridge(cfg, inbound); err != nil {
+		t.Fatalf("injectMieruBridge: %v", err)
+	}
+	if len(cfg.InboundConfigs) != 2 {
+		t.Fatalf("inbounds = %+v, want one added bridge", cfg.InboundConfigs)
+	}
+	bridge := cfg.InboundConfigs[1]
+	if bridge.Tag != "cm-entry" || bridge.Protocol != "socks" || bridge.Port < 1 {
+		t.Fatalf("bridge = %+v", bridge)
+	}
+	if string(bridge.Listen) != `"127.0.0.1"` {
+		t.Fatalf("listen = %s, want loopback", bridge.Listen)
+	}
+	var settings struct {
+		Auth string `json:"auth"`
+		UDP  bool   `json:"udp"`
+	}
+	if err := json.Unmarshal(bridge.Settings, &settings); err != nil {
+		t.Fatalf("settings: %v", err)
+	}
+	if settings.Auth != "noauth" || !settings.UDP {
+		t.Fatalf("settings = %+v", settings)
+	}
+}
+
+func TestInjectMieruBridgeRejectsTagCollision(t *testing.T) {
+	cfg := egressTestConfig()
+	cfg.InboundConfigs = append(cfg.InboundConfigs, xray.InboundConfig{Tag: "cm-entry", Protocol: "vless", Port: 443})
+	inbound := &model.Inbound{Id: 9102, Tag: "cm-entry", Protocol: model.Mieru, Enable: true}
+
+	err := injectMieruBridge(cfg, inbound)
+	if !errors.Is(err, errMieruBridgeTagCollision) {
+		t.Fatalf("error = %v, want errMieruBridgeTagCollision", err)
+	}
+	if len(cfg.InboundConfigs) != 2 {
+		t.Fatalf("collision changed inbounds: %+v", cfg.InboundConfigs)
+	}
+}
+
+func TestGetXrayConfigReplacesMieruWithOneSocksBridge(t *testing.T) {
+	setupSettingTestDB(t)
+	inbound := &model.Inbound{
+		Tag:      "mieru-generated-bridge",
+		Enable:   true,
+		Listen:   "0.0.0.0",
+		Port:     443,
+		Protocol: model.Mieru,
+		Settings: `{"clients":[{"email":"alice","password":"secret","enable":true}],"portBindings":[{"port":443,"protocol":"TCP"}]}`,
+	}
+	if err := database.GetDB().Create(inbound).Error; err != nil {
+		t.Fatalf("create mieru inbound: %v", err)
+	}
+	mieru.ReleaseBridge(inbound.Id)
+	t.Cleanup(func() { mieru.ReleaseBridge(inbound.Id) })
+
+	cfg, err := (&XrayService{}).GetXrayConfig()
+	if err != nil {
+		t.Fatalf("GetXrayConfig: %v", err)
+	}
+	var matches []xray.InboundConfig
+	for _, candidate := range cfg.InboundConfigs {
+		if candidate.Tag == inbound.Tag {
+			matches = append(matches, candidate)
+		}
+	}
+	if len(matches) != 1 {
+		t.Fatalf("tag %q appears %d times: %+v", inbound.Tag, len(matches), matches)
+	}
+	if matches[0].Protocol != "socks" || matches[0].Port == inbound.Port {
+		t.Fatalf("generated inbound = %+v, want internal socks bridge", matches[0])
 	}
 }
