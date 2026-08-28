@@ -19,6 +19,7 @@ import (
 	"github.com/mhsanaei/3x-ui/v3/internal/database"
 	"github.com/mhsanaei/3x-ui/v3/internal/database/model"
 	"github.com/mhsanaei/3x-ui/v3/internal/logger"
+	"github.com/mhsanaei/3x-ui/v3/internal/mieru"
 	"github.com/mhsanaei/3x-ui/v3/internal/util/common"
 	"github.com/mhsanaei/3x-ui/v3/internal/util/random"
 	wgutil "github.com/mhsanaei/3x-ui/v3/internal/util/wireguard"
@@ -470,7 +471,7 @@ func (s *SubService) getInboundsBySubId(subId string) ([]*model.Inbound, error) 
 		JOIN client_inbounds ON client_inbounds.inbound_id = inbounds.id
 		JOIN clients ON clients.id = client_inbounds.client_id
 		WHERE
-			inbounds.protocol in ('vmess','vless','trojan','shadowsocks','hysteria','wireguard','mtproto')
+			inbounds.protocol in ('vmess','vless','trojan','shadowsocks','hysteria','wireguard','mtproto','mieru')
 			AND clients.sub_id = ? AND inbounds.enable = ?
 	)`, subId, true).Order("sub_sort_index ASC").Order("id ASC").Find(&inbounds).Error
 	if err != nil {
@@ -621,8 +622,44 @@ func (s *SubService) GetLink(inbound *model.Inbound, email string) string {
 		return s.genMtprotoLink(inbound, email)
 	case "wireguard":
 		return s.genWireguardLink(inbound, email)
+	case "mieru":
+		return s.genMieruLink(inbound, email)
 	}
 	return ""
+}
+
+func (s *SubService) genMieruLink(inbound *model.Inbound, email string) string {
+	if inbound.Protocol != model.Mieru {
+		return ""
+	}
+	client, ok := s.clientForLink(inbound, email)
+	if !ok || client.Password == "" {
+		return ""
+	}
+	var settings mieru.Settings
+	if err := json.Unmarshal([]byte(inbound.Settings), &settings); err != nil {
+		return ""
+	}
+	profile := s.genRemark(inbound, email, "", "")
+	if profile == "" {
+		profile = inbound.Remark
+	}
+	if profile == "" {
+		profile = email
+	}
+	links, err := mieru.BuildShareLinks(mieru.ShareConfig{
+		Username:       client.Email,
+		Password:       client.Password,
+		Address:        s.resolveInboundAddress(inbound),
+		ProfileName:    profile,
+		PortBindings:   settings.PortBindings,
+		MTU:            settings.MTU,
+		TrafficPattern: settings.TrafficPattern,
+	})
+	if err != nil {
+		return ""
+	}
+	return strings.Join(links, "\n")
 }
 
 // genWireguardLink builds a per-client wireguard:// share link mirroring the
