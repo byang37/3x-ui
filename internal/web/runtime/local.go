@@ -9,6 +9,7 @@ import (
 	"sync"
 
 	"github.com/mhsanaei/3x-ui/v3/internal/database/model"
+	"github.com/mhsanaei/3x-ui/v3/internal/mieru"
 	"github.com/mhsanaei/3x-ui/v3/internal/mtproto"
 	"github.com/mhsanaei/3x-ui/v3/internal/xray"
 )
@@ -16,6 +17,17 @@ import (
 type LocalDeps struct {
 	APIPort        func() int
 	SetNeedRestart func()
+	MieruManager   MieruManager
+	AddXrayInbound func([]byte) error
+	DelXrayInbound func(string) error
+}
+
+type MieruManager interface {
+	Ensure(mieru.InstanceConfig) error
+	Remove(int)
+	ResetClient(int, string)
+	ResetInbound(int)
+	ResetAll()
 }
 
 type Local struct {
@@ -53,13 +65,33 @@ func (l *Local) AddInbound(_ context.Context, ib *model.Inbound) error {
 		}
 		return mtproto.GetManager().Ensure(inst)
 	}
+	if ib.Protocol == model.Mieru {
+		config, err := mieru.ParseInbound(ib)
+		if err != nil {
+			return err
+		}
+		bridge, err := mieru.XrayBridgeInbound(ib.Id, ib.Tag)
+		if err != nil {
+			return err
+		}
+		body, err := json.MarshalIndent(bridge, "", "  ")
+		if err != nil {
+			return err
+		}
+		if err := l.addXrayInbound(body); err != nil {
+			return err
+		}
+		if err := l.mieruManager().Ensure(config); err != nil {
+			_ = l.delXrayInbound(ib.Tag)
+			return err
+		}
+		return nil
+	}
 	body, err := json.MarshalIndent(ib.GenXrayInboundConfig(), "", "  ")
 	if err != nil {
 		return err
 	}
-	return l.withAPI(func(api *xray.XrayAPI) error {
-		return api.AddInbound(body)
-	})
+	return l.addXrayInbound(body)
 }
 
 func (l *Local) DelInbound(_ context.Context, ib *model.Inbound) error {
@@ -67,20 +99,73 @@ func (l *Local) DelInbound(_ context.Context, ib *model.Inbound) error {
 		mtproto.GetManager().Remove(ib.Id)
 		return nil
 	}
-	return l.withAPI(func(api *xray.XrayAPI) error {
-		return api.DelInbound(ib.Tag)
-	})
+	if ib.Protocol == model.Mieru {
+		l.mieruManager().Remove(ib.Id)
+		return l.delXrayInbound(ib.Tag)
+	}
+	return l.delXrayInbound(ib.Tag)
+}
+
+func (l *Local) mieruManager() MieruManager {
+	if l.deps.MieruManager != nil {
+		return l.deps.MieruManager
+	}
+	return mieru.GetManager()
+}
+
+func (l *Local) addXrayInbound(body []byte) error {
+	if l.deps.AddXrayInbound != nil {
+		return l.deps.AddXrayInbound(body)
+	}
+	return l.withAPI(func(api *xray.XrayAPI) error { return api.AddInbound(body) })
+}
+
+func (l *Local) delXrayInbound(tag string) error {
+	if l.deps.DelXrayInbound != nil {
+		return l.deps.DelXrayInbound(tag)
+	}
+	return l.withAPI(func(api *xray.XrayAPI) error { return api.DelInbound(tag) })
 }
 
 func (l *Local) UpdateInbound(ctx context.Context, oldIb, newIb *model.Inbound) error {
 	if oldIb.Protocol == model.MTProto || newIb.Protocol == model.MTProto {
 		return l.updateMtprotoInbound(ctx, oldIb, newIb)
 	}
+	if oldIb.Protocol == model.Mieru || newIb.Protocol == model.Mieru {
+		return l.updateMieruInbound(ctx, oldIb, newIb)
+	}
 	_ = l.DelInbound(ctx, oldIb)
 	if !newIb.Enable {
 		return nil
 	}
 	return l.AddInbound(ctx, newIb)
+}
+
+func (l *Local) updateMieruInbound(ctx context.Context, oldIb, newIb *model.Inbound) error {
+	if oldIb.Protocol != model.Mieru || newIb.Protocol != model.Mieru {
+		_ = l.DelInbound(ctx, oldIb)
+		if !newIb.Enable {
+			return nil
+		}
+		return l.AddInbound(ctx, newIb)
+	}
+	if !newIb.Enable {
+		return l.DelInbound(ctx, oldIb)
+	}
+	if !oldIb.Enable || oldIb.Tag != newIb.Tag {
+		if oldIb.Enable {
+			_ = l.DelInbound(ctx, oldIb)
+		}
+		return l.AddInbound(ctx, newIb)
+	}
+	config, err := mieru.ParseInbound(newIb)
+	if errors.Is(err, mieru.ErrNoUsers) {
+		return l.DelInbound(ctx, oldIb)
+	}
+	if err != nil {
+		return err
+	}
+	return l.mieruManager().Ensure(config)
 }
 
 // updateMtprotoInbound applies an inbound update without the Del+Add sequence

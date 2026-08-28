@@ -604,8 +604,6 @@ func routingTagIsBalancer(routing map[string]any, tag string) bool {
 // TCP connections, so UDP is left off (matching the panel egress bridge).
 const mtprotoEgressSocksSettings = `{"auth":"noauth","udp":false}`
 
-const mieruBridgeSocksSettings = `{"auth":"noauth","udp":true}`
-
 var errMieruBridgeTagCollision = errors.New("mieru bridge tag collides with an xray inbound")
 
 func injectMieruBridge(cfg *xray.Config, inbound *model.Inbound) error {
@@ -617,17 +615,11 @@ func injectMieruBridge(cfg *xray.Config, inbound *model.Inbound) error {
 			return fmt.Errorf("%w: %s", errMieruBridgeTagCollision, inbound.Tag)
 		}
 	}
-	endpoint, err := mieru.BridgeFor(inbound.Id)
+	bridge, err := mieru.XrayBridgeInbound(inbound.Id, inbound.Tag)
 	if err != nil {
 		return err
 	}
-	cfg.InboundConfigs = append(cfg.InboundConfigs, xray.InboundConfig{
-		Listen:   json_util.RawMessage(`"127.0.0.1"`),
-		Port:     endpoint.Port,
-		Protocol: "socks",
-		Settings: json_util.RawMessage(mieruBridgeSocksSettings),
-		Tag:      inbound.Tag,
-	})
+	cfg.InboundConfigs = append(cfg.InboundConfigs, bridge)
 	return nil
 }
 

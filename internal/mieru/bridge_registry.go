@@ -4,11 +4,33 @@ import (
 	"fmt"
 	"net"
 	"sync"
+
+	"github.com/mhsanaei/3x-ui/v3/internal/util/json_util"
+	"github.com/mhsanaei/3x-ui/v3/internal/xray"
 )
 
 type BridgeEndpoint struct {
 	Host string
 	Port int
+}
+
+const bridgeSocksSettings = `{"auth":"noauth","udp":true}`
+
+func XrayBridgeInbound(inboundID int, tag string) (xray.InboundConfig, error) {
+	if inboundID <= 0 || tag == "" {
+		return xray.InboundConfig{}, fmt.Errorf("invalid mieru bridge input")
+	}
+	endpoint, err := BridgeFor(inboundID)
+	if err != nil {
+		return xray.InboundConfig{}, err
+	}
+	return xray.InboundConfig{
+		Listen:   json_util.RawMessage(`"127.0.0.1"`),
+		Port:     endpoint.Port,
+		Protocol: "socks",
+		Settings: json_util.RawMessage(bridgeSocksSettings),
+		Tag:      tag,
+	}, nil
 }
 
 var bridges = struct {

@@ -19,6 +19,7 @@ import (
 	"github.com/mhsanaei/3x-ui/v3/internal/config"
 	"github.com/mhsanaei/3x-ui/v3/internal/eventbus"
 	"github.com/mhsanaei/3x-ui/v3/internal/logger"
+	"github.com/mhsanaei/3x-ui/v3/internal/mieru"
 	"github.com/mhsanaei/3x-ui/v3/internal/mtproto"
 	"github.com/mhsanaei/3x-ui/v3/internal/util/common"
 	"github.com/mhsanaei/3x-ui/v3/internal/util/sys"
@@ -295,6 +296,7 @@ const (
 	cadenceXrayRestart           = "@every 30s"
 	cadenceXrayTraffic           = "@every 5s"
 	cadenceMtproto               = "@every 10s"
+	cadenceMieru                 = "@every 5s"
 	cadenceClientIPScan          = "@every 10s"
 	cadenceNodeHeartbeat         = "@every 5s"
 	cadenceNodeTraffic           = "@every 5s"
@@ -335,6 +337,9 @@ func (s *Server) startTask(restartXray bool, loc *time.Location) {
 	mtJob := job.NewMtprotoJob()
 	_, _ = s.cron.AddJob(cadenceMtproto, mtJob)
 	go mtJob.Run()
+	mieruJob := job.NewMieruJob()
+	_, _ = s.cron.AddJob(cadenceMieru, mieruJob)
+	go mieruJob.Run()
 
 	// check client ips from log file every 10 sec
 	_, _ = s.cron.AddJob(cadenceClientIPScan, job.NewCheckClientIpJob())
@@ -690,6 +695,8 @@ func (s *Server) StopPanelOnly() error {
 func (s *Server) stop(stopXray bool, stopTgBot bool) error {
 	s.cancel()
 	if stopXray {
+		job.NewMieruJob().Flush()
+		mieru.GetManager().StopAll()
 		_ = s.xrayService.StopXray()
 		mtproto.GetManager().StopAll()
 	}
