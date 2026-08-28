@@ -2,6 +2,7 @@ import { Base64, Wireguard } from '@/utils';
 
 import type { Inbound } from '@/schemas/api/inbound';
 import type { VlessClient } from '@/schemas/protocols/inbound/vless';
+import type { MieruInboundSettings } from '@/schemas/protocols/inbound/mieru';
 import type { VmessSecurity } from '@/schemas/protocols/shared/vmess';
 import type {
   WireguardInboundPeer,
@@ -805,6 +806,35 @@ export function genMtprotoLink(input: GenMtprotoLinkInput): string {
   return url.toString();
 }
 
+export interface GenMieruLinkInput {
+  inbound: Inbound;
+  address: string;
+  remark?: string;
+  username: string;
+  password: string;
+}
+
+export function genMieruLink(input: GenMieruLinkInput): string {
+  const { inbound, address, remark = '', username, password } = input;
+  if (inbound.protocol !== 'mieru' || !address || !username || !password) return '';
+
+  const settings = inbound.settings as MieruInboundSettings;
+  const url = new URL(`mierus://${formatUrlHost(address)}`);
+  url.username = username;
+  url.password = password;
+  if (settings.mtu != null) url.searchParams.append('mtu', String(settings.mtu));
+  for (const binding of settings.portBindings) {
+    url.searchParams.append('port', binding.portRange ?? String(binding.port));
+  }
+  url.searchParams.append('profile', remark || username);
+  for (const binding of settings.portBindings) {
+    url.searchParams.append('protocol', binding.protocol);
+  }
+  if (settings.trafficPattern) url.searchParams.append('traffic-pattern', settings.trafficPattern);
+  url.searchParams.sort();
+  return url.toString();
+}
+
 export interface GenWireguardLinkInput {
   settings: WireguardInboundSettings;
   address: string;
@@ -1076,6 +1106,8 @@ export function getInboundClients(inbound: Inbound): ClientShape[] | null {
       return (inbound.settings.clients ?? []) as ClientShape[];
     case 'mtproto':
       return (inbound.settings.clients ?? []) as ClientShape[];
+    case 'mieru':
+      return (inbound.settings.clients ?? []) as ClientShape[];
     case 'shadowsocks': {
       const isMultiUser = inbound.settings.method !== '2022-blake3-chacha20-poly1305';
       return isMultiUser ? ((inbound.settings.clients ?? []) as ClientShape[]) : null;
@@ -1140,6 +1172,14 @@ export function genLink(input: GenLinkInput): string {
       });
     case 'mtproto':
       return genMtprotoLink({ inbound, address, port, clientSecret: client.secret ?? '' });
+    case 'mieru':
+      return genMieruLink({
+        inbound,
+        address,
+        remark,
+        username: client.email ?? '',
+        password: client.password ?? '',
+      });
     default:
       return '';
   }

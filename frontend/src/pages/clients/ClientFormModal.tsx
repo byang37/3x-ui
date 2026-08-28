@@ -39,7 +39,7 @@ const FLOW_OPTIONS = Object.values(TLS_FLOW_CONTROL);
 const VMESS_SECURITY_OPTIONS = ['auto', 'aes-128-gcm', 'chacha20-poly1305'] as const;
 
 const MULTI_CLIENT_PROTOCOLS = new Set([
-  'shadowsocks', 'vless', 'vmess', 'trojan', 'hysteria', 'wireguard', 'mtproto',
+  'shadowsocks', 'vless', 'vmess', 'trojan', 'hysteria', 'wireguard', 'mtproto', 'mieru',
 ]);
 
 const CLIENT_FORM_MODAL_Z_INDEX = 1000;
@@ -314,6 +314,14 @@ export default function ClientFormModal({
     return ids;
   }, [inbounds]);
 
+  const mieruIds = useMemo(() => {
+    const ids = new Set<number>();
+    for (const row of inbounds || []) {
+      if (row && row.protocol === 'mieru') ids.add(row.id);
+    }
+    return ids;
+  }, [inbounds]);
+
   const mtprotoDomain = useMemo(() => {
     for (const id of inboundIds || []) {
       const ib = (inbounds || []).find((row) => row.id === id);
@@ -334,7 +342,9 @@ export default function ClientFormModal({
   function regeneratePassword() {
     methods.setValue('password', ss2022Method
       ? RandomUtil.randomShadowsocksPassword(ss2022Method)
-      : RandomUtil.randomLowerAndNum(16));
+      : (inboundIds || []).some((id) => mieruIds.has(id))
+        ? RandomUtil.randomLowerAndNum(24)
+        : RandomUtil.randomLowerAndNum(16));
   }
 
   const showFlow = useMemo(

@@ -26,6 +26,7 @@ const PROTOCOL_LABELS: Record<string, string> = {
   wireguard: 'WireGuard',
   wg: 'WireGuard',
   tg: 'MTProto',
+  mierus: 'Mieru',
 };
 
 const PROTOCOL_COLORS: Record<string, string> = {
@@ -37,6 +38,7 @@ const PROTOCOL_COLORS: Record<string, string> = {
   Hysteria2: 'magenta',
   WireGuard: 'cyan',
   MTProto: 'blue',
+  Mieru: 'lime',
 };
 
 const SECURITY_COLORS: Record<string, string> = {
@@ -91,6 +93,11 @@ export function parseLinkParts(link: string): LinkParts | null {
       port = url.port || (url.searchParams.get('port') ?? '');
       const hash = url.hash.replace(/^#/, '');
       try { remark = decodeURIComponent(hash); } catch { remark = hash; }
+      if (scheme === 'mierus') {
+        network = url.searchParams.getAll('protocol').join(',');
+        port = url.searchParams.getAll('port').join(',');
+        remark = url.searchParams.get('profile') ?? '';
+      }
     } catch { /* not URL-shaped, fall back to protocol only */ }
     if (scheme === 'tg') security = 'FakeTLS';
   }
