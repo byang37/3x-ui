@@ -18,12 +18,25 @@ import (
 func (s *InboundService) disableInvalidInbounds(tx *gorm.DB) (bool, int64, error) {
 	now := time.Now().Unix() * 1000
 	needRestart := false
+	depleted := "((total > 0 and up + down >= total) or (expiry_time > 0 and expiry_time <= ?)) and enable = ? and node_id IS NULL"
+	var mieruInbounds []*model.Inbound
+	if err := tx.Model(model.Inbound{}).
+		Where(depleted+" and protocol = ?", now, true, model.Mieru).
+		Find(&mieruInbounds).Error; err != nil {
+		return false, 0, err
+	}
+	for _, inbound := range mieruInbounds {
+		rt, err := s.runtimeFor(inbound)
+		if err != nil || rt.DelInbound(context.Background(), inbound) != nil {
+			needRestart = true
+		}
+	}
 
 	if process := currentXrayProcess(); process != nil {
 		var tags []string
 		err := tx.Table("inbounds").
 			Select("inbounds.tag").
-			Where("((total > 0 and up + down >= total) or (expiry_time > 0 and expiry_time <= ?)) and enable = ? and node_id IS NULL", now, true).
+			Where(depleted+" and protocol != ?", now, true, model.Mieru).
 			Scan(&tags).Error
 		if err != nil {
 			return false, 0, err
@@ -42,7 +55,7 @@ func (s *InboundService) disableInvalidInbounds(tx *gorm.DB) (bool, int64, error
 	}
 
 	result := tx.Model(model.Inbound{}).
-		Where("((total > 0 and up + down >= total) or (expiry_time > 0 and expiry_time <= ?)) and enable = ? and node_id IS NULL", now, true).
+		Where(depleted, now, true).
 		Update("enable", false)
 	err := result.Error
 	count := result.RowsAffected
@@ -170,8 +183,16 @@ func (s *InboundService) disableInvalidClients(tx *gorm.DB) (bool, int64, error)
 	}
 
 	for inboundID, emails := range localByInbound {
-		if _, _, mErr := s.markClientsDisabledInSettings(tx, inboundID, emails); mErr != nil {
+		oldInbound, newInbound, mErr := s.markClientsDisabledInSettings(tx, inboundID, emails)
+		if mErr != nil {
 			logger.Warning("disableInvalidClients: settings.JSON sync failed for inbound", inboundID, ":", mErr)
+			continue
+		}
+		if newInbound.Protocol == model.Mieru {
+			rt, runtimeErr := s.runtimeFor(newInbound)
+			if runtimeErr != nil || rt.UpdateInbound(context.Background(), oldInbound, newInbound) != nil {
+				needRestart = true
+			}
 		}
 	}
 

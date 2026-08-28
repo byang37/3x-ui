@@ -29,6 +29,21 @@ func sameClientConfigExceptUpdatedAt(a, b map[string]any) bool {
 	return aerr == nil && berr == nil && string(an) == string(bn)
 }
 
+func defaultMieruClientPasswords(clients []model.Client, wire []any) {
+	for i := range clients {
+		if clients[i].Password == "" {
+			clients[i].Password = random.Base64URLBytes(24)
+		}
+		if i >= len(wire) {
+			continue
+		}
+		if entry, ok := wire[i].(map[string]any); ok {
+			entry["password"] = clients[i].Password
+			wire[i] = entry
+		}
+	}
+}
+
 // advancePushedInbound advances the node's reconcile-skip fingerprint from the
 // pre-edit settings to the saved ones after every per-client push succeeded.
 func advancePushedInbound(rt runtime.Runtime, prevSettings string, ib *model.Inbound) {
@@ -318,6 +333,9 @@ func (s *ClientService) addInboundClient(inboundSvc *InboundService, data *model
 	if err != nil {
 		return false, err
 	}
+	if oldInbound.Protocol == model.Mieru {
+		defaultMieruClientPasswords(clients, interfaceClients)
+	}
 
 	existingClients, err := inboundSvc.GetClients(oldInbound)
 	if err != nil {
@@ -390,6 +408,10 @@ func (s *ClientService) addInboundClient(inboundSvc *InboundService, data *model
 			}
 			if client.AdTag != "" && !model.ValidMtprotoAdTag(client.AdTag) {
 				return false, common.NewError("mtproto client ad tag must be 32 hex characters")
+			}
+		case "mieru":
+			if client.Password == "" {
+				return false, common.NewError("mieru client requires a password")
 			}
 		default:
 			if client.ID == "" {
@@ -542,6 +564,9 @@ func (s *ClientService) UpdateInboundClient(inboundSvc *InboundService, data *mo
 	if err != nil {
 		return false, err
 	}
+	if oldInbound.Protocol == model.Mieru {
+		defaultMieruClientPasswords(clients, interfaceClients)
+	}
 
 	oldClients, err := inboundSvc.GetClients(oldInbound)
 	if err != nil {
@@ -560,6 +585,8 @@ func (s *ClientService) UpdateInboundClient(inboundSvc *InboundService, data *mo
 		newClientId = clients[0].Email
 	case "mtproto":
 		newClientId = clients[0].Email
+	case "mieru":
+		newClientId = clients[0].Password
 	default:
 		newClientId = clients[0].ID
 	}

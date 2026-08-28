@@ -84,3 +84,11 @@ func Base64Bytes(n int) string {
 	}
 	return base64.StdEncoding.EncodeToString(b)
 }
+
+func Base64URLBytes(n int) string {
+	b := make([]byte, n)
+	if _, err := rand.Read(b); err != nil {
+		panic("crypto/rand failed: " + err.Error())
+	}
+	return base64.RawURLEncoding.EncodeToString(b)
+}

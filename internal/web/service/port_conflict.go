@@ -10,6 +10,7 @@ import (
 	"github.com/mhsanaei/3x-ui/v3/internal/database/model"
 	"github.com/mhsanaei/3x-ui/v3/internal/mieru"
 	"github.com/mhsanaei/3x-ui/v3/internal/util/common"
+	"github.com/mhsanaei/3x-ui/v3/internal/util/random"
 )
 
 type transportBits uint8
@@ -133,8 +134,29 @@ func normalizeMieruInbound(inbound *model.Inbound) error {
 	if inbound == nil || inbound.Protocol != model.Mieru {
 		return nil
 	}
+	var raw map[string]any
+	if err := json.Unmarshal([]byte(inbound.Settings), &raw); err != nil {
+		return fmt.Errorf("decode mieru settings: %w", err)
+	}
+	if clients, ok := raw["clients"].([]any); ok {
+		for _, value := range clients {
+			client, ok := value.(map[string]any)
+			if !ok {
+				continue
+			}
+			password, _ := client["password"].(string)
+			if password == "" {
+				client["password"] = random.Base64URLBytes(24)
+			}
+		}
+	}
+	normalized, err := json.MarshalIndent(raw, "", "  ")
+	if err != nil {
+		return err
+	}
+	inbound.Settings = string(normalized)
 	var settings mieru.Settings
-	if err := json.Unmarshal([]byte(inbound.Settings), &settings); err != nil {
+	if err := json.Unmarshal(normalized, &settings); err != nil {
 		return fmt.Errorf("decode mieru settings: %w", err)
 	}
 	bindings, err := mieru.ExpandBindings(settings.PortBindings)

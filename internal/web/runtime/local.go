@@ -201,6 +201,9 @@ func (l *Local) AddUser(_ context.Context, ib *model.Inbound, userMap map[string
 	if ib.Protocol == model.MTProto {
 		return nil
 	}
+	if ib.Protocol == model.Mieru {
+		return l.reconcileMieru(ib)
+	}
 	return l.withAPI(func(api *xray.XrayAPI) error {
 		return api.AddUser(string(ib.Protocol), ib.Tag, userMap)
 	})
@@ -209,6 +212,9 @@ func (l *Local) AddUser(_ context.Context, ib *model.Inbound, userMap map[string
 func (l *Local) RemoveUser(_ context.Context, ib *model.Inbound, email string) error {
 	if ib.Protocol == model.MTProto {
 		return nil
+	}
+	if ib.Protocol == model.Mieru {
+		return l.reconcileMieru(ib)
 	}
 	return l.withAPI(func(api *xray.XrayAPI) error {
 		return api.RemoveUser(ib.Tag, email)
@@ -252,6 +258,9 @@ func (l *Local) DeleteClient(context.Context, string) error {
 }
 
 func (l *Local) UpdateUser(ctx context.Context, ib *model.Inbound, oldEmail string, payload model.Client) error {
+	if ib.Protocol == model.Mieru {
+		return l.reconcileMieru(ib)
+	}
 	if oldEmail != "" {
 		if err := l.RemoveUser(ctx, ib, oldEmail); err != nil && !strings.Contains(err.Error(), "not found") {
 			return err
@@ -275,6 +284,18 @@ func (l *Local) UpdateUser(ctx context.Context, ib *model.Inbound, oldEmail stri
 	return l.AddUser(ctx, ib, user)
 }
 
+func (l *Local) reconcileMieru(inbound *model.Inbound) error {
+	config, err := mieru.ParseInbound(inbound)
+	if errors.Is(err, mieru.ErrNoUsers) {
+		l.mieruManager().Remove(inbound.Id)
+		return l.delXrayInbound(inbound.Tag)
+	}
+	if err != nil {
+		return err
+	}
+	return l.mieruManager().Ensure(config)
+}
+
 func wgKeepAlive(seconds int) string {
 	if seconds <= 0 {
 		return ""
@@ -289,14 +310,21 @@ func (l *Local) RestartXray(_ context.Context) error {
 	return nil
 }
 
-func (l *Local) ResetClientTraffic(_ context.Context, _ *model.Inbound, _ string) error {
+func (l *Local) ResetClientTraffic(_ context.Context, inbound *model.Inbound, email string) error {
+	if inbound != nil && inbound.Protocol == model.Mieru {
+		l.mieruManager().ResetClient(inbound.Id, email)
+	}
 	return nil
 }
 
 func (l *Local) ResetAllTraffics(_ context.Context) error {
+	l.mieruManager().ResetAll()
 	return nil
 }
 
-func (l *Local) ResetInboundTraffic(_ context.Context, _ *model.Inbound) error {
+func (l *Local) ResetInboundTraffic(_ context.Context, inbound *model.Inbound) error {
+	if inbound != nil && inbound.Protocol == model.Mieru {
+		l.mieruManager().ResetInbound(inbound.Id)
+	}
 	return nil
 }

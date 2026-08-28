@@ -191,6 +191,46 @@ func TestLocalUpdateMieruProtocolTransitionsApplyBothRuntimes(t *testing.T) {
 	})
 }
 
+func TestLocalMieruClientMutationsReconcileFullInbound(t *testing.T) {
+	events := make([]string, 0)
+	manager := &fakeMieruManager{events: &events}
+	local := NewLocal(LocalDeps{MieruManager: manager})
+	inbound := runtimeMieruInbound()
+
+	if err := local.AddUser(context.Background(), inbound, map[string]any{"email": "alice"}); err != nil {
+		t.Fatalf("AddUser: %v", err)
+	}
+	if err := local.UpdateUser(context.Background(), inbound, "alice", model.Client{Email: "alice"}); err != nil {
+		t.Fatalf("UpdateUser: %v", err)
+	}
+	if err := local.RemoveUser(context.Background(), inbound, "alice"); err != nil {
+		t.Fatalf("RemoveUser: %v", err)
+	}
+	if want := []string{"mieru.ensure", "mieru.ensure", "mieru.ensure"}; !reflect.DeepEqual(events, want) {
+		t.Fatalf("events = %#v, want %#v", events, want)
+	}
+}
+
+func TestLocalMieruTrafficResetsReachManager(t *testing.T) {
+	events := make([]string, 0)
+	manager := &fakeMieruManager{events: &events}
+	local := NewLocal(LocalDeps{MieruManager: manager})
+	inbound := runtimeMieruInbound()
+
+	if err := local.ResetClientTraffic(context.Background(), inbound, "alice"); err != nil {
+		t.Fatal(err)
+	}
+	if err := local.ResetInboundTraffic(context.Background(), inbound); err != nil {
+		t.Fatal(err)
+	}
+	if err := local.ResetAllTraffics(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(manager.clients, []string{"alice"}) || !reflect.DeepEqual(manager.inbounds, []int{inbound.Id}) || manager.resetAll != 1 {
+		t.Fatalf("resets = clients:%v inbounds:%v all:%d", manager.clients, manager.inbounds, manager.resetAll)
+	}
+}
+
 func runtimeMieruInbound() *model.Inbound {
 	return &model.Inbound{
 		Id:       9301,

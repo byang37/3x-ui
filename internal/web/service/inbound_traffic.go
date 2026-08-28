@@ -635,6 +635,7 @@ func (s *InboundService) ResetClientTrafficByEmail(clientEmail string) error {
 	})
 	if err == nil {
 		s.resetMtprotoClientQuota(clientEmail)
+		s.resetMieruClientTraffic(clientEmail)
 	}
 	return err
 }
@@ -747,7 +748,7 @@ func (s *InboundService) resetClientTrafficLocked(id int, clientEmail string) (b
 		return false, err
 	}
 
-	if inbound != nil && inbound.NodeID != nil {
+	if inbound != nil {
 		if rt, rterr := s.runtimeFor(inbound); rterr == nil {
 			if e := rt.ResetClientTraffic(context.Background(), inbound, clientEmail); e != nil {
 				logger.Warning("ResetClientTraffic: remote propagation to", rt.Name(), "failed:", e)
@@ -765,10 +766,23 @@ func (s *InboundService) ResetAllTraffics() error {
 		return s.resetAllTrafficsLocked()
 	})
 	if err == nil {
+		s.propagateResetAllTrafficsToLocal()
 		s.propagateResetAllTrafficsToNodes()
 		s.resetAllMtprotoQuotas()
 	}
 	return err
+}
+
+func (s *InboundService) propagateResetAllTrafficsToLocal() {
+	manager := runtime.GetManager()
+	if manager == nil {
+		return
+	}
+	if rt, err := manager.RuntimeFor(nil); err == nil {
+		if resetErr := rt.ResetAllTraffics(context.Background()); resetErr != nil {
+			logger.Warning("ResetAllTraffics: local propagation failed:", resetErr)
+		}
+	}
 }
 
 func (s *InboundService) resetAllTrafficsLocked() error {
@@ -812,7 +826,7 @@ func (s *InboundService) ResetInboundTraffic(id int) error {
 	}
 
 	inbound, err := s.GetInbound(id)
-	if err == nil && inbound != nil && inbound.NodeID != nil {
+	if err == nil && inbound != nil {
 		if rt, rterr := s.runtimeFor(inbound); rterr == nil {
 			if e := rt.ResetInboundTraffic(context.Background(), inbound); e != nil {
 				logger.Warning("ResetInboundTraffic: remote propagation to", rt.Name(), "failed:", e)

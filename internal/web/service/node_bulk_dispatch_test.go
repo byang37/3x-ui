@@ -23,6 +23,9 @@ type fakeNodeRuntime struct {
 	deleteUser    atomic.Int32
 	updateInbound atomic.Int32
 	updateUser    atomic.Int32
+	resetClient   atomic.Int32
+	resetInbound  atomic.Int32
+	resetAll      atomic.Int32
 }
 
 func (f *fakeNodeRuntime) Name() string { return "fake-node" }
@@ -67,10 +70,17 @@ func (f *fakeNodeRuntime) AddClient(context.Context, *model.Inbound, model.Clien
 }
 func (f *fakeNodeRuntime) RestartXray(context.Context) error { return nil }
 func (f *fakeNodeRuntime) ResetClientTraffic(context.Context, *model.Inbound, string) error {
+	f.resetClient.Add(1)
 	return nil
 }
-func (f *fakeNodeRuntime) ResetInboundTraffic(context.Context, *model.Inbound) error { return nil }
-func (f *fakeNodeRuntime) ResetAllTraffics(context.Context) error                    { return nil }
+func (f *fakeNodeRuntime) ResetInboundTraffic(context.Context, *model.Inbound) error {
+	f.resetInbound.Add(1)
+	return nil
+}
+func (f *fakeNodeRuntime) ResetAllTraffics(context.Context) error {
+	f.resetAll.Add(1)
+	return nil
+}
 
 // setupNodeRuntime wires an online node + a fake runtime override and returns the
 // node id and the fake so a test can drive the service node-dispatch path without
