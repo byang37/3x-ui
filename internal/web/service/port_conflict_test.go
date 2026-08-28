@@ -729,3 +729,92 @@ func TestCheckPortConflict_ReservedAPIPortUDPCoexists(t *testing.T) {
 		t.Fatalf("udp-only inbound must coexist with the tcp API inbound; got=%v err=%v", got, err)
 	}
 }
+
+func TestCheckPortConflict_MieruBindingsAreTransportAware(t *testing.T) {
+	t.Run("range member conflicts", func(t *testing.T) {
+		setupConflictDB(t)
+		seedInboundConflict(t, "tcp-20001", "0.0.0.0", 20001, model.VLESS, `{"network":"tcp"}`, `{}`)
+		candidate := mieruConflictInbound(nil, `[{"portRange":"20000-20002","protocol":"TCP"}]`)
+		got, err := (&InboundService{}).checkPortConflict(candidate, 0)
+		if err != nil || got == nil || got.Port != 20001 {
+			t.Fatalf("middle range member must conflict; got=%v err=%v", got, err)
+		}
+	})
+
+	t.Run("tcp and udp coexist", func(t *testing.T) {
+		setupConflictDB(t)
+		seedInboundConflict(t, "udp-443", "0.0.0.0", 443, model.Hysteria, ``, `{}`)
+		candidate := mieruConflictInbound(nil, `[{"port":443,"protocol":"TCP"}]`)
+		if got, err := (&InboundService{}).checkPortConflict(candidate, 0); err != nil || got != nil {
+			t.Fatalf("mieru tcp and existing udp must coexist; got=%v err=%v", got, err)
+		}
+	})
+
+	t.Run("node scope", func(t *testing.T) {
+		setupConflictDB(t)
+		nodeOne := 1
+		seedInboundConflictNode(t, "node1-tcp-443", "0.0.0.0", 443, model.VLESS, `{"network":"tcp"}`, `{}`, &nodeOne)
+		if got, err := (&InboundService{}).checkPortConflict(mieruConflictInbound(new(2), `[{"port":443,"protocol":"TCP"}]`), 0); err != nil || got != nil {
+			t.Fatalf("different nodes must coexist; got=%v err=%v", got, err)
+		}
+		if got, err := (&InboundService{}).checkPortConflict(mieruConflictInbound(new(1), `[{"port":443,"protocol":"TCP"}]`), 0); err != nil || got == nil {
+			t.Fatalf("same node must conflict; got=%v err=%v", got, err)
+		}
+	})
+}
+
+func TestNormalizeMieruInboundValidatesBindingsAndCanonicalPort(t *testing.T) {
+	valid := mieruConflictInbound(nil, `[{"portRange":"21000-21002","protocol":"UDP"},{"port":443,"protocol":"TCP"}]`)
+	if err := normalizeMieruInbound(valid); err != nil {
+		t.Fatalf("normalizeMieruInbound: %v", err)
+	}
+	if valid.Port != 21000 {
+		t.Fatalf("canonical port = %d, want first bound port 21000", valid.Port)
+	}
+
+	for name, bindings := range map[string]string{
+		"empty":                 `[]`,
+		"duplicate":             `[{"port":443,"protocol":"TCP"},{"port":443,"protocol":"TCP"}]`,
+		"invalid range":         `[{"portRange":"20002-20000","protocol":"TCP"}]`,
+		"unsupported transport": `[{"port":443,"protocol":"QUIC"}]`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			if err := normalizeMieruInbound(mieruConflictInbound(nil, bindings)); err == nil {
+				t.Fatal("expected validation error")
+			}
+		})
+	}
+}
+
+func TestAddInboundPersistsCanonicalMieruPort(t *testing.T) {
+	setupConflictDB(t)
+	inbound := mieruConflictInbound(nil, `[{"portRange":"21000-21002","protocol":"UDP"},{"port":443,"protocol":"TCP"}]`)
+	inbound.Tag = ""
+
+	created, _, err := (&InboundService{}).AddInbound(inbound)
+	if err != nil {
+		t.Fatalf("AddInbound: %v", err)
+	}
+	if created.Port != 21000 {
+		t.Fatalf("created port = %d, want 21000", created.Port)
+	}
+	var stored model.Inbound
+	if err := database.GetDB().First(&stored, created.Id).Error; err != nil {
+		t.Fatal(err)
+	}
+	if stored.Port != 21000 {
+		t.Fatalf("stored port = %d, want 21000", stored.Port)
+	}
+}
+
+func mieruConflictInbound(nodeID *int, bindings string) *model.Inbound {
+	return &model.Inbound{
+		Tag:      "mieru-candidate",
+		Enable:   true,
+		Listen:   "0.0.0.0",
+		Port:     443,
+		Protocol: model.Mieru,
+		NodeID:   nodeID,
+		Settings: `{"clients":[{"email":"alice","password":"secret","enable":true}],"portBindings":` + bindings + `}`,
+	}
+}

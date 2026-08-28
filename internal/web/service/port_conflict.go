@@ -2,11 +2,13 @@ package service
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 
 	"github.com/mhsanaei/3x-ui/v3/internal/database"
 	"github.com/mhsanaei/3x-ui/v3/internal/database/model"
+	"github.com/mhsanaei/3x-ui/v3/internal/mieru"
 	"github.com/mhsanaei/3x-ui/v3/internal/util/common"
 )
 
@@ -23,6 +25,21 @@ func inboundTransports(protocol model.Protocol, streamSettings, settings string)
 	case model.Hysteria, model.WireGuard:
 		return transportUDP
 	case model.MTProto:
+		return transportTCP
+	case model.Mieru:
+		var parsed mieru.Settings
+		if json.Unmarshal([]byte(settings), &parsed) == nil {
+			bindings, err := mieru.ExpandBindings(parsed.PortBindings)
+			if err == nil {
+				var transports transportBits
+				for _, binding := range bindings {
+					transports |= mieruTransport(binding.Protocol)
+				}
+				if transports != 0 {
+					return transports
+				}
+			}
+		}
 		return transportTCP
 	}
 
@@ -107,6 +124,62 @@ type portConflictDetail struct {
 	Transports transportBits
 }
 
+type inboundBinding struct {
+	port       int
+	transports transportBits
+}
+
+func normalizeMieruInbound(inbound *model.Inbound) error {
+	if inbound == nil || inbound.Protocol != model.Mieru {
+		return nil
+	}
+	var settings mieru.Settings
+	if err := json.Unmarshal([]byte(inbound.Settings), &settings); err != nil {
+		return fmt.Errorf("decode mieru settings: %w", err)
+	}
+	bindings, err := mieru.ExpandBindings(settings.PortBindings)
+	if err != nil {
+		return err
+	}
+	if len(bindings) == 0 {
+		return mieru.ErrInvalidBinding
+	}
+	inbound.Port = bindings[0].Port
+	if _, err := mieru.ParseInbound(inbound); err != nil && !errors.Is(err, mieru.ErrNoUsers) {
+		return err
+	}
+	return nil
+}
+
+func inboundBindings(inbound *model.Inbound) ([]inboundBinding, error) {
+	if inbound.Protocol != model.Mieru {
+		return []inboundBinding{{
+			port:       inbound.Port,
+			transports: inboundTransports(inbound.Protocol, inbound.StreamSettings, inbound.Settings),
+		}}, nil
+	}
+	var settings mieru.Settings
+	if err := json.Unmarshal([]byte(inbound.Settings), &settings); err != nil {
+		return nil, fmt.Errorf("decode mieru settings: %w", err)
+	}
+	expanded, err := mieru.ExpandBindings(settings.PortBindings)
+	if err != nil {
+		return nil, err
+	}
+	bindings := make([]inboundBinding, 0, len(expanded))
+	for _, binding := range expanded {
+		bindings = append(bindings, inboundBinding{port: binding.Port, transports: mieruTransport(binding.Protocol)})
+	}
+	return bindings, nil
+}
+
+func mieruTransport(transport mieru.Transport) transportBits {
+	if transport == mieru.TransportUDP {
+		return transportUDP
+	}
+	return transportTCP
+}
+
 // String renders the detail as a single-line, user-facing summary.
 func (d *portConflictDetail) String() string {
 	name := d.Remark
@@ -159,26 +232,36 @@ func reservedAPIPort() int {
 }
 
 func (s *InboundService) checkPortConflict(inbound *model.Inbound, ignoreId int) (*portConflictDetail, error) {
-	newBits := inboundTransports(inbound.Protocol, inbound.StreamSettings, inbound.Settings)
+	newBindings, err := inboundBindings(inbound)
+	if err != nil {
+		return nil, err
+	}
 
 	// The internal Xray API inbound (tag "api", loopback TCP) isn't a DB row,
 	// so a local user inbound reusing its port would leave Xray binding the
 	// port twice (#5304). Nodes run their own Xray, so this only applies to
 	// the local panel.
-	if inbound.NodeID == nil && inbound.Port == reservedAPIPort() &&
-		newBits&transportTCP != 0 && listenOverlaps("127.0.0.1", inbound.Listen) {
-		return &portConflictDetail{
-			Tag:        "api",
-			Listen:     "127.0.0.1",
-			Port:       inbound.Port,
-			Transports: transportTCP,
-		}, nil
+	if inbound.NodeID == nil && listenOverlaps("127.0.0.1", inbound.Listen) {
+		for _, binding := range newBindings {
+			if binding.port == reservedAPIPort() && binding.transports&transportTCP != 0 {
+				return &portConflictDetail{
+					Tag:        "api",
+					Listen:     "127.0.0.1",
+					Port:       binding.port,
+					Transports: transportTCP,
+				}, nil
+			}
+		}
 	}
 
 	db := database.GetDB()
 
+	ports := make([]int, 0, len(newBindings))
+	for _, binding := range newBindings {
+		ports = append(ports, binding.port)
+	}
 	var candidates []*model.Inbound
-	q := db.Model(model.Inbound{}).Where("port = ?", inbound.Port)
+	q := db.Model(model.Inbound{}).Where("protocol = ? OR port IN ?", model.Mieru, ports)
 	if ignoreId > 0 {
 		q = q.Where("id != ?", ignoreId)
 	}
@@ -193,19 +276,29 @@ func (s *InboundService) checkPortConflict(inbound *model.Inbound, ignoreId int)
 		if !listenOverlaps(c.Listen, inbound.Listen) {
 			continue
 		}
-		existingBits := inboundTransports(c.Protocol, c.StreamSettings, c.Settings)
-		shared := existingBits & newBits
-		if shared == 0 {
-			continue
+		existingBindings, err := inboundBindings(c)
+		if err != nil {
+			return nil, err
 		}
-		return &portConflictDetail{
-			InboundID:  c.Id,
-			Remark:     c.Remark,
-			Tag:        c.Tag,
-			Listen:     c.Listen,
-			Port:       c.Port,
-			Transports: shared,
-		}, nil
+		for _, existing := range existingBindings {
+			for _, candidate := range newBindings {
+				if existing.port != candidate.port {
+					continue
+				}
+				shared := existing.transports & candidate.transports
+				if shared == 0 {
+					continue
+				}
+				return &portConflictDetail{
+					InboundID:  c.Id,
+					Remark:     c.Remark,
+					Tag:        c.Tag,
+					Listen:     c.Listen,
+					Port:       candidate.port,
+					Transports: shared,
+				}, nil
+			}
+		}
 	}
 	return nil, nil
 }
