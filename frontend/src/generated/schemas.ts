@@ -1792,7 +1792,8 @@ export const SCHEMAS: Record<string, unknown> = {
           "mixed",
           "tunnel",
           "tun",
-          "mtproto"
+          "mtproto",
+          "mieru"
         ],
         "example": "vless",
         "type": "string"

@@ -60,10 +60,31 @@ icon: ArrowDownToLine
 | **Mixed (SOCKS/HTTP)** | SOCKS + HTTP 的组合监听器。                                               |
 | **Dokodemo-door / Tunnel** | 端口转发 / 流量重定向。                                               |
 | **MTProto**            | Telegram MTProto 代理，由内置的 `mtg` 进程提供（而非 Xray）。             |
+| **Mieru**              | 面向 Linux 节点的内嵌 Mieru 服务，支持 TCP/UDP 端口绑定。                 |
 
 <Callout type="info">
   在内部，Hysteria2 并不是一个独立的协议——它是把传输版本设为 2 的 `hysteria`
   协议，面板会为它生成 `hysteria2://` 分享链接。
+</Callout>
+
+## Mieru 入站
+
+Mieru 以嵌入式服务的形式运行在 Linux 上，同一节点可以创建多个相互独立的入站。
+Windows 面板可以创建和管理远程 Linux 节点上的 Mieru 入站，但不能在 Windows
+本机启动 Mieru 监听器。
+
+每个入站包含一个或多个**端口绑定**。每项绑定选择 TCP 或 UDP，并填写单个端口，
+或类似 `20000-20010` 的端口范围。客户端以邮箱作为 Mieru 用户名，并使用独立密码；
+用户名和密码都必须为 1 至 64 字节。面板会为每个客户端及每个公布地址生成一条
+`mierus://` 分享链接，其中包含该入站的全部端口绑定。
+
+Mieru 设置中不提供协议专属的出站选项。接收到的 TCP 和 UDP 流量会转发到内部回环
+Xray SOCKS 入站，并保留 Mieru 入站标签。请在常规的**路由**、**出站**和**负载均衡器**
+页面选择出口。例如，可以让规则匹配 Mieru 入站标签，再将流量交给绑定第二张网卡的
+出站；Mieru 监听仍可绑定在第一张网卡上。
+
+<Callout type="info">
+  流量限制、到期时间、流量重置、在线状态和客户端撤销均复用其他多用户入站的管理流程。
 </Callout>
 
 ## 回落——在同一端口上服务多种协议
