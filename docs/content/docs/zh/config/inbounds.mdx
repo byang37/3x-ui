@@ -87,6 +87,12 @@ Xray SOCKS 入站，并保留 Mieru 入站标签。请在常规的**路由**、*
   流量限制、到期时间、流量重置、在线状态和客户端撤销均复用其他多用户入站的管理流程。
 </Callout>
 
+<Callout type="warning">
+  修改 Mieru 入站或其客户端会重启内嵌的 Mieru 服务。当前锁定的 Mieru v3.36.0
+  会关闭已有 TCP 和 UDP 会话，因此客户端可能短暂断线。原始订阅以及二维码/导出链接
+  会包含 Mieru；Xray JSON 和 Clash 订阅会省略 Mieru。
+</Callout>
+
 ## 回落——在同一端口上服务多种协议
 
 回落（fallback）让单个 TLS 端口（例如 `443`）可以服务不止一种协议——例如同时服务

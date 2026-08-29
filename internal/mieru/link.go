@@ -52,7 +52,7 @@ func BuildShareLinks(config ShareConfig) ([]string, error) {
 	if config.TrafficPattern != "" {
 		pattern, err := trafficpattern.Decode(config.TrafficPattern)
 		if err != nil {
-			return nil, fmt.Errorf("%w: %v", ErrInvalidTrafficPattern, err)
+			return nil, fmt.Errorf("%w: %w", ErrInvalidTrafficPattern, err)
 		}
 		profile.TrafficPattern = pattern
 	}

@@ -95,6 +95,13 @@ remains bound to the first NIC.
   same client-management flow as other multi-user inbounds.
 </Callout>
 
+<Callout type="warning">
+  Changing a Mieru inbound or its clients restarts the embedded Mieru server.
+  With the pinned Mieru v3.36.0 runtime, existing TCP and UDP sessions are
+  closed and clients may briefly disconnect. Raw subscriptions and QR/export
+  links include Mieru; Xray JSON and Clash subscriptions omit it.
+</Callout>
+
 ## Fallbacks — multiple protocols on one port
 
 Fallbacks let a single TLS port (e.g. `443`) serve more than one protocol — for

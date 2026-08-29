@@ -1,6 +1,7 @@
 package mieru
 
 import (
+	"context"
 	"fmt"
 	"net"
 	"sync"
@@ -49,7 +50,7 @@ func BridgeFor(inboundID int) (BridgeEndpoint, error) {
 	}
 
 	for range 32 {
-		listener, err := net.Listen("tcp4", "127.0.0.1:0")
+		listener, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp4", "127.0.0.1:0")
 		if err != nil {
 			return BridgeEndpoint{}, fmt.Errorf("allocate mieru bridge for inbound %d: %w", inboundID, err)
 		}

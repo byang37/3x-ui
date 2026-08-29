@@ -80,7 +80,7 @@ func ParseInbound(inbound *model.Inbound) (InstanceConfig, error) {
 	}
 	if settings.TrafficPattern != "" {
 		if _, err := trafficpattern.Decode(settings.TrafficPattern); err != nil {
-			return InstanceConfig{}, fmt.Errorf("%w: %v", ErrInvalidTrafficPattern, err)
+			return InstanceConfig{}, fmt.Errorf("%w: %w", ErrInvalidTrafficPattern, err)
 		}
 	}
 
@@ -209,7 +209,7 @@ func buildServerConfig(config InstanceConfig) (*server.ServerConfig, error) {
 	if config.TrafficPattern != "" {
 		pattern, err := trafficpattern.Decode(config.TrafficPattern)
 		if err != nil {
-			return nil, fmt.Errorf("%w: %v", ErrInvalidTrafficPattern, err)
+			return nil, fmt.Errorf("%w: %w", ErrInvalidTrafficPattern, err)
 		}
 		serverConfig.TrafficPattern = pattern
 	}

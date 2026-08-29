@@ -17,6 +17,7 @@
 - No outbound selection is stored in Mieru inbound settings.
 - Every Mieru inbound always routes through an internal Xray SOCKS bridge with the original inbound tag.
 - All direct Mieru imports remain under `internal/mieru` except the version declaration in `go.mod`.
+- Mieru is pinned to `v3.36.0`; Linux startup also checks upstream `version.AppVersion` before creating a server.
 - State-changing operations dispatch through `internal/web/runtime.Runtime`.
 - Mieru client identity is `Client.Email`; authentication uses `Client.Password`.
 - Comments in committed Go and TypeScript are at most two lines.
@@ -219,8 +220,9 @@ Run: `go test ./internal/mieru -run 'Manager|Instance' -v`
 - [ ] **Step 3: Implement instance accept loop and manager reconciliation**
 
 Extract username only via an internal adapter around upstream `UserContext`.
-Keep active connections indexed by username. Ordinary server replacement stops
-accepting and permits unchanged users to drain; revoked users are closed.
+Keep active connections indexed by username. Mieru v3.36.0 server replacement
+closes existing TCP connections and UDP associations; revoked users are also
+closed.
 
 - [ ] **Step 4: Add platform behavior**
 
@@ -405,10 +407,10 @@ Run: `go test ./internal/mieru ./internal/sub -run Mieru -v`
 Use the existing share-address resolver and remark template. Emit one link per
 client and endpoint. Never log or place passwords outside the URL output.
 
-- [ ] **Step 4: Add JSON representation and explicit Clash omission test**
+- [ ] **Step 4: Add explicit JSON and Clash omission tests**
 
-The JSON output carries protocol `mieru` and the generated URL. Clash output
-must omit Mieru while retaining supported proxies and must not fail the profile.
+Xray JSON and Clash output must omit Mieru while retaining supported proxies
+and must not fail the profile. Raw links remain available to Mieru clients.
 
 - [ ] **Step 5: Run subscription suite**
 
@@ -584,6 +586,10 @@ docs(mieru): document protocol and generated contracts
 Start a real Mieru server/client pair with an in-process SOCKS target. Assert
 TCP echo, UDP echo, username attribution, and exact payload counters. Skip only
 when `runtime.GOOS != "linux"`.
+
+Also establish live TCP and UDP sessions, call `Server.Stop()`, and record that
+v3.36.0 closes both rather than draining them. Verify the dependency's exported
+version against the pinned runtime version before server startup.
 
 - [ ] **Step 2: Run focused race and integration suites**
 

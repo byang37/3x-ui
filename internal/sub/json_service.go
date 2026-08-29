@@ -138,7 +138,7 @@ func (s *SubJsonService) GetJson(subId string, host string, alwaysReturnArray bo
 
 func (s *SubJsonService) getConfig(subReq *SubService, inbound *model.Inbound, client model.Client, host string) []json_util.RawMessage {
 	if inbound.Protocol == model.Mieru {
-		return s.mieruConfigs(subReq, inbound, client)
+		return nil
 	}
 	var newJsonArray []json_util.RawMessage
 	stream := s.streamData(inbound.StreamSettings, subKey(client))
@@ -254,36 +254,6 @@ func (s *SubJsonService) getConfig(subReq *SubService, inbound *model.Inbound, c
 	}
 
 	return newJsonArray
-}
-
-func (s *SubJsonService) mieruConfigs(subReq *SubService, inbound *model.Inbound, client model.Client) []json_util.RawMessage {
-	link := subReq.genMieruLink(inbound, client.Email)
-	if link == "" {
-		return nil
-	}
-	links := strings.Split(link, "\n")
-	configs := make([]json_util.RawMessage, 0, len(links))
-	for _, shareURL := range links {
-		outbound, err := json.Marshal(map[string]any{
-			"protocol": "mieru",
-			"tag":      "proxy",
-			"settings": map[string]any{"url": shareURL},
-		})
-		if err != nil {
-			continue
-		}
-		outbounds := []json_util.RawMessage{outbound}
-		outbounds = append(outbounds, s.defaultOutbounds...)
-		config := make(map[string]any)
-		maps.Copy(config, s.configJson)
-		config["outbounds"] = outbounds
-		config["remarks"] = subReq.genRemark(inbound, client.Email, "", "")
-		encoded, err := json.MarshalIndent(config, "", "  ")
-		if err == nil {
-			configs = append(configs, encoded)
-		}
-	}
-	return configs
 }
 
 func (s *SubJsonService) streamData(stream string, clientKey string) map[string]any {

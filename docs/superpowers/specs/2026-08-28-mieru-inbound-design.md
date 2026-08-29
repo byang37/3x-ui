@@ -34,6 +34,11 @@ The implementation embeds the official server API from
 Mieru packages. The rest of 3x-ui consumes project-owned configuration,
 traffic, and manager interfaces.
 
+The module requirement is pinned to exactly `v3.36.0`, and Linux runtime
+startup verifies the upstream `version.AppVersion` is exactly `3.36.0`. A
+dependency upgrade must therefore update the pin, runtime guard, lifecycle
+tests, and this compatibility record together.
+
 The upstream server lifecycle is `NewServer`, `Store`, `Start`, `Accept`, and
 `Stop`. `Accept` returns a connection implementing `UserContext` and a parsed
 SOCKS5 request. The API rejects a native Mieru egress configuration, so 3x-ui
@@ -173,7 +178,9 @@ The manager compares desired and running fingerprints:
 - unchanged instances remain running;
 - listener, binding, MTU, traffic-pattern, or user-set changes create a new
   server and stop accepting on the old server;
-- established connections may drain across an ordinary listener replacement;
+- Mieru v3.36.0 `Server.Stop()` closes existing TCP connections and UDP
+  associations rather than draining them, so a changed instance briefly
+  disconnects its active clients;
 - deleting or disabling an inbound closes all active connections;
 - disabling, expiring, depleting, deleting, renaming, or changing the password
   of a client closes that client's active connections immediately.
@@ -222,9 +229,9 @@ generated per client and public address. The link contains the username,
 password, profile name, MTU, traffic pattern, and every configured port binding.
 The existing share-address strategy chooses the advertised host.
 
-Raw subscription, JSON subscription surfaces, client QR output, inbound QR
-output, and export-all-links include Mieru. Clash output omits Mieru unless the
-target schema gains native support; omission is explicit and tested.
+Raw subscription, client QR output, inbound QR output, and export-all-links
+include Mieru. Xray JSON and Clash subscriptions omit Mieru while retaining
+supported entries; both omissions are explicit and tested.
 
 ## Frontend
 
