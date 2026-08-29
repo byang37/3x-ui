@@ -1,6 +1,8 @@
 package job
 
 import (
+	"time"
+
 	"github.com/mhsanaei/3x-ui/v3/internal/logger"
 	"github.com/mhsanaei/3x-ui/v3/internal/mieru"
 	"github.com/mhsanaei/3x-ui/v3/internal/web/service"
@@ -16,19 +18,25 @@ type mieruJobService interface {
 type mieruJobManager interface {
 	Reconcile([]mieru.InstanceConfig) error
 	CollectTraffic() ([]mieru.TrafficDelta, []string)
+	CollectDestinations() []mieru.DestinationObservation
+}
+
+type observedDestinationTrafficCollector interface {
+	CollectObserved([]service.DestinationObservation, []*xray.ClientTraffic, time.Time) error
 }
 
 type MieruJob struct {
-	service mieruJobService
-	manager mieruJobManager
+	service              mieruJobService
+	manager              mieruJobManager
+	destinationCollector observedDestinationTrafficCollector
 }
 
 func NewMieruJob() *MieruJob {
-	return newMieruJob(&service.InboundService{}, mieru.GetManager())
+	return newMieruJob(&service.InboundService{}, mieru.GetManager(), service.DefaultDestinationTrafficCollector())
 }
 
-func newMieruJob(inboundService mieruJobService, manager mieruJobManager) *MieruJob {
-	return &MieruJob{service: inboundService, manager: manager}
+func newMieruJob(inboundService mieruJobService, manager mieruJobManager, destinationCollector observedDestinationTrafficCollector) *MieruJob {
+	return &MieruJob{service: inboundService, manager: manager, destinationCollector: destinationCollector}
 }
 
 func (j *MieruJob) Run() {
@@ -62,10 +70,27 @@ func (j *MieruJob) collect(desired []mieru.InstanceConfig) {
 	clientTraffics := make([]*xray.ClientTraffic, 0, len(deltas))
 	for _, delta := range deltas {
 		clientTraffics = append(clientTraffics, &xray.ClientTraffic{
-			Email: delta.Email,
-			Up:    delta.Up,
-			Down:  delta.Down,
+			Email:     delta.Email,
+			InboundId: delta.InboundID,
+			Up:        delta.Up,
+			Down:      delta.Down,
 		})
+	}
+	destinations := j.manager.CollectDestinations()
+	observations := make([]service.DestinationObservation, 0, len(destinations))
+	for _, destination := range destinations {
+		observations = append(observations, service.DestinationObservation{
+			At:         destination.At,
+			Email:      destination.Email,
+			InboundTag: destination.Tag,
+			Target:     destination.Target,
+			TargetType: destination.TargetType,
+		})
+	}
+	if j.destinationCollector != nil {
+		if err := j.destinationCollector.CollectObserved(observations, clientTraffics, time.Now().UTC()); err != nil {
+			logger.Warning("mieru job: collect destination traffic failed:", err)
+		}
 	}
 	if len(clientTraffics) > 0 {
 		if _, _, err := j.service.AddTraffic(nil, clientTraffics); err != nil {

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"net"
+	"time"
 
 	apicommon "github.com/enfein/mieru/v3/apis/common"
 	mierumodel "github.com/enfein/mieru/v3/apis/model"
@@ -40,7 +41,7 @@ func bridgeUDP(client, downstream net.Conn, counter *SessionCounter) error {
 				errorsCh <- err
 				return
 			}
-			payload, err := socksUDPPayloadLen(buf[:n])
+			payload, target, targetType, err := parseSocksUDPDatagram(buf[:n])
 			if err != nil {
 				errorsCh <- err
 				return
@@ -50,6 +51,7 @@ func bridgeUDP(client, downstream net.Conn, counter *SessionCounter) error {
 				return
 			}
 			counter.AddUpload(int64(payload))
+			counter.ObserveDestination(target, targetType, time.Now())
 		}
 	}()
 	go func() {
@@ -107,13 +109,22 @@ func udpDestination(conn net.Conn, response *mierumodel.Response) (*net.UDPAddr,
 }
 
 func socksUDPPayloadLen(packet []byte) (int, error) {
+	payload, _, _, err := parseSocksUDPDatagram(packet)
+	return payload, err
+}
+
+func parseSocksUDPDatagram(packet []byte) (int, string, string, error) {
 	if len(packet) < 4 || packet[0] != 0 || packet[1] != 0 || packet[2] != 0 {
-		return 0, fmt.Errorf("invalid SOCKS UDP datagram")
+		return 0, "", "", fmt.Errorf("invalid SOCKS UDP datagram")
 	}
 	reader := bytes.NewReader(packet[3:])
 	var address mierumodel.AddrSpec
 	if err := address.ReadFromSocks5(reader); err != nil {
-		return 0, fmt.Errorf("parse SOCKS UDP address: %w", err)
+		return 0, "", "", fmt.Errorf("parse SOCKS UDP address: %w", err)
 	}
-	return reader.Len(), nil
+	target, targetType, err := normalizeSocksDestination(address)
+	if err != nil {
+		return 0, "", "", err
+	}
+	return reader.Len(), target, targetType, nil
 }

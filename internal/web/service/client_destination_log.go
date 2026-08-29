@@ -66,7 +66,7 @@ func (r *destinationLogReader) Poll() (DestinationLogPoll, error) {
 		return DestinationLogPoll{}, err
 	}
 	path = strings.TrimSpace(path)
-	if path == "" {
+	if path == "" || strings.EqualFold(path, "none") {
 		_ = r.Close()
 		return DestinationLogPoll{}, nil
 	}

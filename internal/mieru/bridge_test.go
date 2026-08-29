@@ -69,6 +69,26 @@ func TestBridgeTCPCountsOnlyPayload(t *testing.T) {
 	if len(deltas) != 1 || deltas[0] != want {
 		t.Fatalf("deltas = %#v, want %#v", deltas, want)
 	}
+	destinations := store.CollectDestinations()
+	if len(destinations) != 1 || destinations[0].Target != "1.2.3.4" || destinations[0].TargetType != DestinationTypeIP {
+		t.Fatalf("destinations = %#v, want TCP target 1.2.3.4", destinations)
+	}
+}
+
+func TestDestinationFromSocksRequestNormalizesAndValidatesDomain(t *testing.T) {
+	domainRequest := func(domain string) []byte {
+		raw := []byte{5, 1, 0, 3, byte(len(domain))}
+		raw = append(raw, domain...)
+		return append(raw, 1, 187)
+	}
+
+	target, targetType, err := destinationFromSocksRequest(domainRequest("Example.COM."))
+	if err != nil || target != "example.com" || targetType != DestinationTypeDomain {
+		t.Fatalf("normalized domain = %q/%q err=%v", target, targetType, err)
+	}
+	if _, _, err := destinationFromSocksRequest(domainRequest("bad/name")); err == nil {
+		t.Fatal("invalid SOCKS domain was accepted")
+	}
 }
 
 func serveFakeTCPSocks(listener net.Listener) error {
@@ -166,6 +186,10 @@ func TestBridgeUDPCountsOnlyDatagramPayload(t *testing.T) {
 	want := TrafficDelta{InboundID: 8, Tag: "cm-udp", Email: "alice", Up: 4, Down: 6}
 	if len(deltas) != 1 || deltas[0] != want {
 		t.Fatalf("deltas = %#v, want %#v", deltas, want)
+	}
+	destinations := store.CollectDestinations()
+	if len(destinations) != 1 || destinations[0].Target != "1.2.3.4" || destinations[0].TargetType != DestinationTypeIP {
+		t.Fatalf("destinations = %#v, want UDP target 1.2.3.4", destinations)
 	}
 }
 

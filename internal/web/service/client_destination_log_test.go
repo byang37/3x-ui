@@ -150,10 +150,14 @@ func TestDestinationLogReaderBoundsObservationBatch(t *testing.T) {
 }
 
 func TestDestinationLogReaderReportsUnavailableConfiguration(t *testing.T) {
-	db := openDestinationLogTestDB(t)
-	reader := newDestinationLogReader(db, func() (string, error) { return "", nil })
-	got := requireDestinationPoll(t, reader)
-	if got.Configured || got.Available {
-		t.Fatalf("empty path poll = %+v, want idle status", got)
+	for _, path := range []string{"", "none"} {
+		t.Run(path, func(t *testing.T) {
+			db := openDestinationLogTestDB(t)
+			reader := newDestinationLogReader(db, func() (string, error) { return path, nil })
+			got := requireDestinationPoll(t, reader)
+			if got.Configured || got.Available {
+				t.Fatalf("disabled path %q poll = %+v, want idle status", path, got)
+			}
+		})
 	}
 }

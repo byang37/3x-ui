@@ -3,8 +3,10 @@ package job
 import (
 	"reflect"
 	"testing"
+	"time"
 
 	"github.com/mhsanaei/3x-ui/v3/internal/mieru"
+	webservice "github.com/mhsanaei/3x-ui/v3/internal/web/service"
 	"github.com/mhsanaei/3x-ui/v3/internal/xray"
 )
 
@@ -32,9 +34,10 @@ func (s *fakeMieruJobService) RefreshLocalOnlineClients(emails, tags []string) {
 }
 
 type fakeMieruJobManager struct {
-	reconciled []mieru.InstanceConfig
-	deltas     []mieru.TrafficDelta
-	online     []string
+	reconciled   []mieru.InstanceConfig
+	deltas       []mieru.TrafficDelta
+	destinations []mieru.DestinationObservation
+	online       []string
 }
 
 func (m *fakeMieruJobManager) Reconcile(desired []mieru.InstanceConfig) error {
@@ -46,20 +49,39 @@ func (m *fakeMieruJobManager) CollectTraffic() ([]mieru.TrafficDelta, []string) 
 	return m.deltas, m.online
 }
 
+func (m *fakeMieruJobManager) CollectDestinations() []mieru.DestinationObservation {
+	return m.destinations
+}
+
+type fakeMieruDestinationCollector struct {
+	observations []webservice.DestinationObservation
+	traffics     []*xray.ClientTraffic
+}
+
+func (c *fakeMieruDestinationCollector) CollectObserved(observations []webservice.DestinationObservation, traffics []*xray.ClientTraffic, _ time.Time) error {
+	c.observations = observations
+	c.traffics = traffics
+	return nil
+}
+
 func TestMieruJobSubmitsClientOnlyTrafficAndOnlineState(t *testing.T) {
 	desired := []mieru.InstanceConfig{{ID: 1, Tag: "cm-entry"}}
 	service := &fakeMieruJobService{desired: desired}
 	manager := &fakeMieruJobManager{
 		deltas: []mieru.TrafficDelta{{InboundID: 1, Tag: "cm-entry", Email: "alice", Up: 12, Down: 34}},
+		destinations: []mieru.DestinationObservation{{
+			At: time.Unix(123, 0), InboundID: 1, Tag: "cm-entry", Email: "alice", Target: "example.com", TargetType: mieru.DestinationTypeDomain,
+		}},
 		online: []string{"alice"},
 	}
-	job := newMieruJob(service, manager)
+	collector := &fakeMieruDestinationCollector{}
+	job := newMieruJob(service, manager, collector)
 
 	job.Run()
 	if len(service.inbound) != 0 {
 		t.Fatalf("inbound traffic must be left to Xray, got %+v", service.inbound)
 	}
-	wantClients := []*xray.ClientTraffic{{Email: "alice", Up: 12, Down: 34}}
+	wantClients := []*xray.ClientTraffic{{Email: "alice", InboundId: 1, Up: 12, Down: 34}}
 	if !reflect.DeepEqual(service.clients, wantClients) {
 		t.Fatalf("clients = %+v, want %+v", service.clients, wantClients)
 	}
@@ -69,6 +91,12 @@ func TestMieruJobSubmitsClientOnlyTrafficAndOnlineState(t *testing.T) {
 	if !reflect.DeepEqual(manager.reconciled, desired) {
 		t.Fatalf("reconciled = %+v", manager.reconciled)
 	}
+	if len(collector.observations) != 1 || collector.observations[0].Email != "alice" || collector.observations[0].InboundTag != "cm-entry" || collector.observations[0].Target != "example.com" {
+		t.Fatalf("destination observations = %+v", collector.observations)
+	}
+	if !reflect.DeepEqual(collector.traffics, wantClients) {
+		t.Fatalf("destination traffics = %+v, want %+v", collector.traffics, wantClients)
+	}
 }
 
 func TestMieruJobFlushCollectsWithoutStartingServers(t *testing.T) {
@@ -77,7 +105,7 @@ func TestMieruJobFlushCollectsWithoutStartingServers(t *testing.T) {
 	manager := &fakeMieruJobManager{
 		deltas: []mieru.TrafficDelta{{InboundID: 1, Tag: "cm-entry", Email: "alice", Up: 7, Down: 9}},
 	}
-	job := newMieruJob(service, manager)
+	job := newMieruJob(service, manager, &fakeMieruDestinationCollector{})
 
 	job.Flush()
 	if manager.reconciled != nil {

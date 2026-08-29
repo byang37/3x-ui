@@ -137,13 +137,27 @@ func (c *DestinationTrafficCollector) Collect(clientTraffics []*xray.ClientTraff
 	c.status.ParsedLines = saturatingDestinationAdd(c.status.ParsedLines, poll.ParsedLines)
 	c.status.RejectedLines = saturatingDestinationAdd(c.status.RejectedLines, poll.RejectedLines)
 	c.status.DroppedObservations = saturatingDestinationAdd(c.status.DroppedObservations, poll.DroppedLines)
+	return c.collectObservedLocked(poll.Observations, clientTraffics, now, false)
+}
 
-	if err := c.recordObservations(poll.Observations); err != nil {
+// CollectObserved attributes observations supplied by an embedded protocol
+// runtime. Unlike Collect, it does not require or poll the Xray access log.
+func (c *DestinationTrafficCollector) CollectObserved(observations []DestinationObservation, clientTraffics []*xray.ClientTraffic, now time.Time) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.db == nil {
+		return errors.New("destination traffic collector is not initialized")
+	}
+	return c.collectObservedLocked(observations, clientTraffics, now.UTC(), true)
+}
+
+func (c *DestinationTrafficCollector) collectObservedLocked(observations []DestinationObservation, clientTraffics []*xray.ClientTraffic, now time.Time, scopeInbound bool) error {
+	if err := c.recordObservations(observations); err != nil {
 		c.setLastError(err)
 		return err
 	}
 	c.expireActive(now)
-	if err := c.attributeClientTraffics(clientTraffics, now); err != nil {
+	if err := c.attributeClientTraffics(clientTraffics, now, scopeInbound); err != nil {
 		c.setLastError(err)
 		return err
 	}
@@ -313,7 +327,7 @@ type destinationInboundMultiplier struct {
 	TrafficMultiplier float64 `gorm:"column:traffic_multiplier"`
 }
 
-func (c *DestinationTrafficCollector) attributeClientTraffics(traffics []*xray.ClientTraffic, now time.Time) error {
+func (c *DestinationTrafficCollector) attributeClientTraffics(traffics []*xray.ClientTraffic, now time.Time, scopeInbound bool) error {
 	if len(traffics) == 0 {
 		return nil
 	}
@@ -372,7 +386,11 @@ func (c *DestinationTrafficCollector) attributeClientTraffics(traffics []*xray.C
 			c.status.UnknownClients = saturatingDestinationAdd(c.status.UnknownClients, 1)
 			continue
 		}
-		targets := c.weightedTargets(clientID, now)
+		inboundID := 0
+		if scopeInbound {
+			inboundID = traffic.InboundId
+		}
+		targets := c.weightedTargets(clientID, inboundID, now)
 		if len(targets) == 0 {
 			inboundKey := 0
 			multiplier := float64(1)
@@ -409,11 +427,11 @@ func (c *DestinationTrafficCollector) attributeClientTraffics(traffics []*xray.C
 	return nil
 }
 
-func (c *DestinationTrafficCollector) weightedTargets(clientID int, now time.Time) []weightedDestination {
+func (c *DestinationTrafficCollector) weightedTargets(clientID, inboundID int, now time.Time) []weightedDestination {
 	currentBucket := destinationBucketStart(now)
 	targets := make([]weightedDestination, 0)
 	for key, active := range c.active {
-		if key.ClientID != clientID {
+		if key.ClientID != clientID || (inboundID > 0 && key.InboundKey != inboundID) {
 			continue
 		}
 		age := now.Sub(active.LastSeen)

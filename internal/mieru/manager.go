@@ -118,6 +118,10 @@ func (m *Manager) CollectTraffic() ([]TrafficDelta, []string) {
 	return m.traffic.Collect()
 }
 
+func (m *Manager) CollectDestinations() []DestinationObservation {
+	return m.traffic.CollectDestinations()
+}
+
 func (m *Manager) ResetClient(inboundID int, email string) {
 	m.traffic.ResetClient(inboundID, email)
 }

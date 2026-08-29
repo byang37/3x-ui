@@ -4,6 +4,7 @@ import (
 	"net"
 	"reflect"
 	"testing"
+	"time"
 )
 
 func TestTrafficStoreCollectsDeltasAndOnlineUsers(t *testing.T) {
@@ -34,6 +35,33 @@ func TestTrafficStoreCollectsDeltasAndOnlineUsers(t *testing.T) {
 	_, online = store.Collect()
 	if len(online) != 0 {
 		t.Fatalf("online after close = %#v", online)
+	}
+}
+
+func TestSessionCounterCollectsDistinctDestinations(t *testing.T) {
+	store := NewTrafficStore()
+	left, right := net.Pipe()
+	t.Cleanup(func() {
+		_ = left.Close()
+		_ = right.Close()
+	})
+	session := store.Begin(7, "cm-entry", "alice", left)
+	t.Cleanup(session.Close)
+	now := time.Date(2026, 8, 29, 12, 0, 0, 0, time.UTC)
+
+	session.ObserveDestination("example.com", DestinationTypeDomain, now)
+	session.ObserveDestination("example.com", DestinationTypeDomain, now.Add(time.Second))
+	session.ObserveDestination("1.2.3.4", DestinationTypeIP, now.Add(2*time.Second))
+
+	want := []DestinationObservation{
+		{At: now, InboundID: 7, Tag: "cm-entry", Email: "alice", Target: "example.com", TargetType: DestinationTypeDomain},
+		{At: now.Add(2 * time.Second), InboundID: 7, Tag: "cm-entry", Email: "alice", Target: "1.2.3.4", TargetType: DestinationTypeIP},
+	}
+	if got := store.CollectDestinations(); !reflect.DeepEqual(got, want) {
+		t.Fatalf("destinations = %#v, want %#v", got, want)
+	}
+	if got := store.CollectDestinations(); len(got) != 0 {
+		t.Fatalf("second destination collect = %#v, want empty", got)
 	}
 }
 

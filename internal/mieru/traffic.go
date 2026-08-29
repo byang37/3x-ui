@@ -4,6 +4,12 @@ import (
 	"net"
 	"sort"
 	"sync"
+	"time"
+)
+
+const (
+	DestinationTypeDomain = "domain"
+	DestinationTypeIP     = "ip"
 )
 
 type TrafficDelta struct {
@@ -12,6 +18,15 @@ type TrafficDelta struct {
 	Email     string
 	Up        int64
 	Down      int64
+}
+
+type DestinationObservation struct {
+	At         time.Time
+	InboundID  int
+	Tag        string
+	Email      string
+	Target     string
+	TargetType string
 }
 
 type trafficKey struct {
@@ -28,14 +43,21 @@ type trafficBucket struct {
 }
 
 type TrafficStore struct {
-	mu      sync.Mutex
-	buckets map[trafficKey]*trafficBucket
+	mu           sync.Mutex
+	buckets      map[trafficKey]*trafficBucket
+	destinations []DestinationObservation
 }
 
 type SessionCounter struct {
-	bucket *trafficBucket
-	conn   net.Conn
-	once   sync.Once
+	store     *TrafficStore
+	bucket    *trafficBucket
+	conn      net.Conn
+	inboundID int
+	tag       string
+	email     string
+	destMu    sync.Mutex
+	seen      map[string]struct{}
+	once      sync.Once
 }
 
 func NewTrafficStore() *TrafficStore {
@@ -52,12 +74,28 @@ func (s *TrafficStore) Begin(inboundID int, tag, email string, conn net.Conn) *S
 	}
 	s.mu.Unlock()
 
-	session := &SessionCounter{bucket: bucket, conn: conn}
+	session := &SessionCounter{
+		store:     s,
+		bucket:    bucket,
+		conn:      conn,
+		inboundID: inboundID,
+		tag:       tag,
+		email:     email,
+		seen:      make(map[string]struct{}),
+	}
 	bucket.mu.Lock()
 	bucket.tag = tag
 	bucket.sessions[session] = conn
 	bucket.mu.Unlock()
 	return session
+}
+
+func (s *TrafficStore) CollectDestinations() []DestinationObservation {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	result := append([]DestinationObservation(nil), s.destinations...)
+	s.destinations = nil
+	return result
 }
 
 func (s *TrafficStore) Collect() ([]TrafficDelta, []string) {
@@ -178,6 +216,31 @@ func (s *SessionCounter) AddDownload(bytes int64) {
 	s.bucket.mu.Lock()
 	s.bucket.down += bytes
 	s.bucket.mu.Unlock()
+}
+
+func (s *SessionCounter) ObserveDestination(target, targetType string, at time.Time) {
+	if target == "" || (targetType != DestinationTypeDomain && targetType != DestinationTypeIP) {
+		return
+	}
+	key := targetType + "\x00" + target
+	s.destMu.Lock()
+	if _, ok := s.seen[key]; ok {
+		s.destMu.Unlock()
+		return
+	}
+	s.seen[key] = struct{}{}
+	s.destMu.Unlock()
+
+	s.store.mu.Lock()
+	s.store.destinations = append(s.store.destinations, DestinationObservation{
+		At:         at.UTC(),
+		InboundID:  s.inboundID,
+		Tag:        s.tag,
+		Email:      s.email,
+		Target:     target,
+		TargetType: targetType,
+	})
+	s.store.mu.Unlock()
 }
 
 func (s *SessionCounter) Close() {

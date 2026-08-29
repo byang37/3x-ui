@@ -256,16 +256,22 @@ func TestInstanceAcceptLoopAttributesTrafficToAcceptedUser(t *testing.T) {
 	}
 
 	deadline := time.Now().Add(time.Second)
+	var got TrafficDelta
 	for {
 		deltas, _ := store.Collect()
-		if len(deltas) == 1 {
-			if deltas[0].Email != "alice" || deltas[0].Up != 6 || deltas[0].Down != 8 {
-				t.Fatalf("delta = %+v", deltas[0])
+		for _, delta := range deltas {
+			if delta.Email != "alice" || delta.InboundID != 9206 || delta.Tag != "accepted-user" {
+				t.Fatalf("delta identity = %+v", delta)
 			}
+			got.InboundID, got.Tag, got.Email = delta.InboundID, delta.Tag, delta.Email
+			got.Up += delta.Up
+			got.Down += delta.Down
+		}
+		if got.Up == 6 && got.Down == 8 {
 			break
 		}
 		if time.Now().After(deadline) {
-			t.Fatal("instance did not publish attributed traffic")
+			t.Fatalf("instance did not publish attributed traffic: %+v", got)
 		}
 		time.Sleep(time.Millisecond)
 	}

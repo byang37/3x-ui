@@ -177,6 +177,61 @@ func TestDestinationCollectorUsesUnknownAfterActiveTargetExpires(t *testing.T) {
 	}
 }
 
+func TestDestinationCollectorAcceptsDirectObservationsWithoutAccessLog(t *testing.T) {
+	db := openDestinationCollectorTestDB(t)
+	_, inboundIDs := seedDestinationClient(t, db, "alice", model.Inbound{Tag: "mieru-in", TrafficMultiplier: 1})
+	now := time.Date(2026, 8, 29, 12, 2, 0, 0, time.UTC)
+	collector := newDestinationTrafficCollector(db, nil)
+
+	if err := collector.CollectObserved([]DestinationObservation{{
+		At: now, Email: "alice", InboundTag: "mieru-in", Target: "example.com", TargetType: model.DestinationTypeDomain,
+	}}, []*xray.ClientTraffic{{Email: "alice", InboundId: inboundIDs[0], Up: 12, Down: 34}}, now); err != nil {
+		t.Fatalf("collect direct Mieru observation: %v", err)
+	}
+	if err := collector.Flush(); err != nil {
+		t.Fatalf("flush: %v", err)
+	}
+
+	var row model.ClientDestinationTraffic
+	if err := db.Where("target = ?", "example.com").First(&row).Error; err != nil {
+		t.Fatalf("read destination row: %v", err)
+	}
+	if row.InboundKey != inboundIDs[0] || row.ActualUp != 12 || row.ActualDown != 34 || row.ConnectionCount != 1 {
+		t.Fatalf("destination row = %+v", row)
+	}
+}
+
+func TestDestinationCollectorScopesDirectTrafficToObservedInbound(t *testing.T) {
+	db := openDestinationCollectorTestDB(t)
+	_, inboundIDs := seedDestinationClient(t, db, "alice",
+		model.Inbound{Tag: "mieru-a", TrafficMultiplier: 1},
+		model.Inbound{Tag: "mieru-b", TrafficMultiplier: 1},
+	)
+	now := time.Date(2026, 8, 29, 12, 2, 0, 0, time.UTC)
+	collector := newDestinationTrafficCollector(db, nil)
+	observations := []DestinationObservation{
+		{At: now, Email: "alice", InboundTag: "mieru-a", Target: "a.example", TargetType: model.DestinationTypeDomain},
+		{At: now, Email: "alice", InboundTag: "mieru-b", Target: "b.example", TargetType: model.DestinationTypeDomain},
+	}
+
+	if err := collector.CollectObserved(observations, []*xray.ClientTraffic{{
+		Email: "alice", InboundId: inboundIDs[0], Up: 10,
+	}}, now); err != nil {
+		t.Fatalf("collect direct Mieru observations: %v", err)
+	}
+	if err := collector.Flush(); err != nil {
+		t.Fatalf("flush: %v", err)
+	}
+
+	var rows []model.ClientDestinationTraffic
+	if err := db.Order("target asc").Find(&rows).Error; err != nil {
+		t.Fatalf("read destination rows: %v", err)
+	}
+	if len(rows) != 2 || rows[0].Target != "a.example" || rows[0].ActualUp != 10 || rows[1].Target != "b.example" || rows[1].ActualUp != 0 {
+		t.Fatalf("scoped destination rows = %+v", rows)
+	}
+}
+
 func TestSaturatingDestinationAddDoesNotWrap(t *testing.T) {
 	if got := saturatingDestinationAdd(math.MaxInt64-2, 10); got != math.MaxInt64 {
 		t.Fatalf("saturating add = %d, want MaxInt64", got)
