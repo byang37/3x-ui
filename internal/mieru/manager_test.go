@@ -379,32 +379,48 @@ type diagnosticAcceptResult struct {
 }
 
 type diagnosticRuntimeServer struct {
-	results chan diagnosticAcceptResult
-	stop    chan struct{}
-	once    sync.Once
+	results  chan diagnosticAcceptResult
+	stop     chan struct{}
+	once     sync.Once
+	accepted chan struct{}
 }
 
 func newDiagnosticRuntimeServer() *diagnosticRuntimeServer {
 	return &diagnosticRuntimeServer{
-		results: make(chan diagnosticAcceptResult, 1),
-		stop:    make(chan struct{}),
+		results:  make(chan diagnosticAcceptResult, 1),
+		stop:     make(chan struct{}),
+		accepted: make(chan struct{}, 1),
 	}
 }
 
 func (s *diagnosticRuntimeServer) Start() error { return nil }
 
 func (s *diagnosticRuntimeServer) Accept() (acceptedConnection, error) {
+	var result diagnosticAcceptResult
 	select {
-	case result := <-s.results:
-		return result.accepted, result.err
+	case result = <-s.results:
 	case <-s.stop:
-		return acceptedConnection{}, net.ErrClosed
+		result.err = net.ErrClosed
 	}
+	select {
+	case s.accepted <- struct{}{}:
+	default:
+	}
+	return result.accepted, result.err
 }
 
 func (s *diagnosticRuntimeServer) Stop() error {
 	s.once.Do(func() { close(s.stop) })
 	return nil
+}
+
+func (s *diagnosticRuntimeServer) awaitAccept(t *testing.T) {
+	t.Helper()
+	select {
+	case <-s.accepted:
+	case <-time.After(time.Second):
+		t.Fatal("runtime server Accept was not called")
+	}
 }
 
 func TestInstanceLogsUnexpectedAcceptError(t *testing.T) {
@@ -437,7 +453,7 @@ func TestInstanceLogsUnknownAcceptedUser(t *testing.T) {
 	}
 	t.Cleanup(inst.stop)
 
-	assertDiagnosticLog(t, "unknown-user", config, endpoint, "unknown-user", config.Users[0].Password, BridgeCredentialFor(config.ID, config.Users[0]).Password)
+	assertDiagnosticLog(t, "accepted unknown user", config, endpoint, "unknown-user", config.Users[0].Password, BridgeCredentialFor(config.ID, config.Users[0]).Password)
 }
 
 func TestInstanceLogsBridgeFailureWithoutCredentials(t *testing.T) {
@@ -454,6 +470,7 @@ func TestInstanceLogsBridgeFailureWithoutCredentials(t *testing.T) {
 		User:    "alice",
 		Request: ProxyRequest{Command: socksConnect},
 	}}
+	logger.Warningf("unrelated Mieru bridge failure: dial xray SOCKS bridge")
 	inst, err := startInstance(config, endpoint, server, NewTrafficStore())
 	if err != nil {
 		t.Fatalf("startInstance: %v", err)
@@ -461,6 +478,33 @@ func TestInstanceLogsBridgeFailureWithoutCredentials(t *testing.T) {
 	t.Cleanup(inst.stop)
 
 	assertDiagnosticLog(t, "dial xray SOCKS bridge", config, endpoint, "alice", config.Users[0].Password, BridgeCredentialFor(config.ID, config.Users[0]).Password)
+}
+
+func TestInstanceDoesNotLogNormalAcceptShutdownErrors(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		err  error
+	}{
+		{name: "closed network connection", err: net.ErrClosed},
+		{name: "end of file", err: io.EOF},
+		{name: "closed pipe", err: io.ErrClosedPipe},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			config := managerTestConfig(9213, "normal-accept-shutdown", nil)
+			endpoint := BridgeEndpoint{Host: "127.0.0.1", Port: 1083}
+			server := newDiagnosticRuntimeServer()
+			marker := fmt.Sprintf("normal Mieru accept shutdown %s", test.name)
+			server.results <- diagnosticAcceptResult{err: fmt.Errorf("%s: %w", marker, test.err)}
+			inst, err := startInstance(config, endpoint, server, NewTrafficStore())
+			if err != nil {
+				t.Fatalf("startInstance: %v", err)
+			}
+			t.Cleanup(inst.stop)
+			server.awaitAccept(t)
+
+			assertDiagnosticLogAbsent(t, marker)
+		})
+	}
 }
 
 func closedBridgeEndpoint(t *testing.T) BridgeEndpoint {
@@ -484,13 +528,21 @@ func assertDiagnosticLog(t *testing.T, reason string, config InstanceConfig, end
 			if !strings.Contains(entry, reason) {
 				continue
 			}
+			matchesContext := true
 			for _, want := range []string{strconv.Itoa(config.ID), config.Tag, net.JoinHostPort(endpoint.Host, strconv.Itoa(endpoint.Port))} {
 				if !strings.Contains(entry, want) {
-					t.Fatalf("diagnostic log %q does not identify %q", entry, want)
+					matchesContext = false
+					break
 				}
 			}
+			if !matchesContext {
+				continue
+			}
 			if username != "" && !strings.Contains(entry, username) {
-				t.Fatalf("diagnostic log %q does not identify accepted user %q", entry, username)
+				continue
+			}
+			if !strings.Contains(entry, " WARNING - ") {
+				t.Fatalf("diagnostic log has wrong severity: %q", entry)
 			}
 			for _, password := range passwords {
 				if strings.Contains(entry, password) {
@@ -502,6 +554,19 @@ func assertDiagnosticLog(t *testing.T, reason string, config InstanceConfig, end
 		time.Sleep(time.Millisecond)
 	}
 	t.Fatalf("did not find diagnostic log containing %q for Mieru inbound %d (%s) at %s", reason, config.ID, config.Tag, fmt.Sprintf("%s:%d", endpoint.Host, endpoint.Port))
+}
+
+func assertDiagnosticLogAbsent(t *testing.T, marker string) {
+	t.Helper()
+	deadline := time.Now().Add(100 * time.Millisecond)
+	for time.Now().Before(deadline) {
+		for _, entry := range logger.GetLogs(10240, "debug") {
+			if strings.Contains(entry, marker) {
+				t.Fatalf("normal shutdown produced diagnostic log %q", entry)
+			}
+		}
+		time.Sleep(time.Millisecond)
+	}
 }
 
 func TestInstanceAcceptLoopAttributesTrafficToAcceptedUser(t *testing.T) {

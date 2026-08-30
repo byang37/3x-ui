@@ -3,6 +3,7 @@ package mieru
 import (
 	"context"
 	"errors"
+	"io"
 	"net"
 	"strconv"
 
@@ -29,7 +30,7 @@ func (i *instance) acceptLoop() {
 	for {
 		accepted, err := i.server.Accept()
 		if err != nil {
-			if !errors.Is(err, net.ErrClosed) {
+			if !errors.Is(err, net.ErrClosed) && !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrClosedPipe) {
 				logger.Warningf("Mieru inbound ID %d (%s) accept loop at bridge endpoint %s: %v", i.config.ID, i.config.Tag, i.bridgeEndpoint(), err)
 			}
 			return
