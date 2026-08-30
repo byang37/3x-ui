@@ -3,12 +3,16 @@ package mieru
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/mhsanaei/3x-ui/v3/internal/logger"
 )
 
 var errFakeServerStopped = errors.New("fake Mieru server stopped")
@@ -367,6 +371,137 @@ func (s *queuedRuntimeServer) Accept() (acceptedConnection, error) {
 func (s *queuedRuntimeServer) Stop() error {
 	s.once.Do(func() { close(s.stop) })
 	return nil
+}
+
+type diagnosticAcceptResult struct {
+	accepted acceptedConnection
+	err      error
+}
+
+type diagnosticRuntimeServer struct {
+	results chan diagnosticAcceptResult
+	stop    chan struct{}
+	once    sync.Once
+}
+
+func newDiagnosticRuntimeServer() *diagnosticRuntimeServer {
+	return &diagnosticRuntimeServer{
+		results: make(chan diagnosticAcceptResult, 1),
+		stop:    make(chan struct{}),
+	}
+}
+
+func (s *diagnosticRuntimeServer) Start() error { return nil }
+
+func (s *diagnosticRuntimeServer) Accept() (acceptedConnection, error) {
+	select {
+	case result := <-s.results:
+		return result.accepted, result.err
+	case <-s.stop:
+		return acceptedConnection{}, net.ErrClosed
+	}
+}
+
+func (s *diagnosticRuntimeServer) Stop() error {
+	s.once.Do(func() { close(s.stop) })
+	return nil
+}
+
+func TestInstanceLogsUnexpectedAcceptError(t *testing.T) {
+	config := managerTestConfig(9210, "diagnostic-accept", []User{{Name: "alice", Password: "mieru-password-accept"}})
+	endpoint := BridgeEndpoint{Host: "127.0.0.1", Port: 1080}
+	server := newDiagnosticRuntimeServer()
+	server.results <- diagnosticAcceptResult{err: errors.New("unexpected accept diagnostic failure")}
+	inst, err := startInstance(config, endpoint, server, NewTrafficStore())
+	if err != nil {
+		t.Fatalf("startInstance: %v", err)
+	}
+	t.Cleanup(inst.stop)
+
+	assertDiagnosticLog(t, "unexpected accept diagnostic failure", config, endpoint, "", config.Users[0].Password, BridgeCredentialFor(config.ID, config.Users[0]).Password)
+}
+
+func TestInstanceLogsUnknownAcceptedUser(t *testing.T) {
+	config := managerTestConfig(9211, "diagnostic-user", []User{{Name: "alice", Password: "mieru-password-user"}})
+	endpoint := BridgeEndpoint{Host: "127.0.0.1", Port: 1081}
+	server := newDiagnosticRuntimeServer()
+	proxySide, clientSide := net.Pipe()
+	t.Cleanup(func() {
+		_ = proxySide.Close()
+		_ = clientSide.Close()
+	})
+	server.results <- diagnosticAcceptResult{accepted: acceptedConnection{Conn: proxySide, User: "unknown-user"}}
+	inst, err := startInstance(config, endpoint, server, NewTrafficStore())
+	if err != nil {
+		t.Fatalf("startInstance: %v", err)
+	}
+	t.Cleanup(inst.stop)
+
+	assertDiagnosticLog(t, "unknown-user", config, endpoint, "unknown-user", config.Users[0].Password, BridgeCredentialFor(config.ID, config.Users[0]).Password)
+}
+
+func TestInstanceLogsBridgeFailureWithoutCredentials(t *testing.T) {
+	config := managerTestConfig(9212, "diagnostic-bridge", []User{{Name: "alice", Password: "mieru-password-bridge"}})
+	endpoint := closedBridgeEndpoint(t)
+	server := newDiagnosticRuntimeServer()
+	proxySide, clientSide := net.Pipe()
+	t.Cleanup(func() {
+		_ = proxySide.Close()
+		_ = clientSide.Close()
+	})
+	server.results <- diagnosticAcceptResult{accepted: acceptedConnection{
+		Conn:    proxySide,
+		User:    "alice",
+		Request: ProxyRequest{Command: socksConnect},
+	}}
+	inst, err := startInstance(config, endpoint, server, NewTrafficStore())
+	if err != nil {
+		t.Fatalf("startInstance: %v", err)
+	}
+	t.Cleanup(inst.stop)
+
+	assertDiagnosticLog(t, "dial xray SOCKS bridge", config, endpoint, "alice", config.Users[0].Password, BridgeCredentialFor(config.ID, config.Users[0]).Password)
+}
+
+func closedBridgeEndpoint(t *testing.T) BridgeEndpoint {
+	t.Helper()
+	listener, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	endpoint := BridgeEndpoint{Host: "127.0.0.1", Port: listener.Addr().(*net.TCPAddr).Port}
+	if err := listener.Close(); err != nil {
+		t.Fatalf("close listener: %v", err)
+	}
+	return endpoint
+}
+
+func assertDiagnosticLog(t *testing.T, reason string, config InstanceConfig, endpoint BridgeEndpoint, username string, passwords ...string) {
+	t.Helper()
+	deadline := time.Now().Add(time.Second)
+	for time.Now().Before(deadline) {
+		for _, entry := range logger.GetLogs(10240, "debug") {
+			if !strings.Contains(entry, reason) {
+				continue
+			}
+			for _, want := range []string{strconv.Itoa(config.ID), config.Tag, net.JoinHostPort(endpoint.Host, strconv.Itoa(endpoint.Port))} {
+				if !strings.Contains(entry, want) {
+					t.Fatalf("diagnostic log %q does not identify %q", entry, want)
+				}
+			}
+			if username != "" && !strings.Contains(entry, username) {
+				t.Fatalf("diagnostic log %q does not identify accepted user %q", entry, username)
+			}
+			for _, password := range passwords {
+				if strings.Contains(entry, password) {
+					t.Fatalf("diagnostic log leaked password %q: %q", password, entry)
+				}
+			}
+			return
+		}
+		time.Sleep(time.Millisecond)
+	}
+	t.Fatalf("did not find diagnostic log containing %q for Mieru inbound %d (%s) at %s", reason, config.ID, config.Tag, fmt.Sprintf("%s:%d", endpoint.Host, endpoint.Port))
 }
 
 func TestInstanceAcceptLoopAttributesTrafficToAcceptedUser(t *testing.T) {

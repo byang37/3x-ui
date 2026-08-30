@@ -1,6 +1,13 @@
 package mieru
 
-import "context"
+import (
+	"context"
+	"errors"
+	"net"
+	"strconv"
+
+	"github.com/mhsanaei/3x-ui/v3/internal/logger"
+)
 
 type instance struct {
 	config   InstanceConfig
@@ -22,11 +29,15 @@ func (i *instance) acceptLoop() {
 	for {
 		accepted, err := i.server.Accept()
 		if err != nil {
+			if !errors.Is(err, net.ErrClosed) {
+				logger.Warningf("Mieru inbound ID %d (%s) accept loop at bridge endpoint %s: %v", i.config.ID, i.config.Tag, i.bridgeEndpoint(), err)
+			}
 			return
 		}
 		session := i.traffic.Begin(i.config.ID, i.config.Tag, accepted.User, accepted.Conn)
 		credential, ok := i.bridgeCredential(accepted.User)
 		if !ok {
+			logger.Warningf("Mieru inbound ID %d (%s) accepted unknown user %q for bridge endpoint %s", i.config.ID, i.config.Tag, accepted.User, i.bridgeEndpoint())
 			session.Close()
 			_ = accepted.Conn.Close()
 			continue
@@ -34,9 +45,15 @@ func (i *instance) acceptLoop() {
 		go func() {
 			defer session.Close()
 			defer accepted.Conn.Close()
-			_ = bridgeRequest(context.Background(), i.endpoint, credential, accepted.Conn, accepted.Request, session)
+			if err := bridgeRequest(context.Background(), i.endpoint, credential, accepted.Conn, accepted.Request, session); err != nil {
+				logger.Warningf("Mieru inbound ID %d (%s) bridge request for user %q to endpoint %s: %v", i.config.ID, i.config.Tag, accepted.User, i.bridgeEndpoint(), err)
+			}
 		}()
 	}
+}
+
+func (i *instance) bridgeEndpoint() string {
+	return net.JoinHostPort(i.endpoint.Host, strconv.Itoa(i.endpoint.Port))
 }
 
 func (i *instance) bridgeCredential(name string) (BridgeCredential, bool) {
