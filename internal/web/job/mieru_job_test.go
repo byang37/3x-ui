@@ -35,13 +35,18 @@ func (s *fakeMieruJobService) RefreshLocalOnlineClients(emails, tags []string) {
 
 type fakeMieruJobManager struct {
 	reconciled   []mieru.InstanceConfig
+	generation   uint64
+	reconcileGen uint64
 	deltas       []mieru.TrafficDelta
 	destinations []mieru.DestinationObservation
 	online       []string
 }
 
-func (m *fakeMieruJobManager) Reconcile(desired []mieru.InstanceConfig) error {
+func (m *fakeMieruJobManager) Generation() uint64 { return m.generation }
+
+func (m *fakeMieruJobManager) ReconcileAt(desired []mieru.InstanceConfig, generation uint64) error {
 	m.reconciled = desired
+	m.reconcileGen = generation
 	return nil
 }
 
@@ -68,7 +73,8 @@ func TestMieruJobSubmitsClientOnlyTrafficAndOnlineState(t *testing.T) {
 	desired := []mieru.InstanceConfig{{ID: 1, Tag: "cm-entry"}}
 	service := &fakeMieruJobService{desired: desired}
 	manager := &fakeMieruJobManager{
-		deltas: []mieru.TrafficDelta{{InboundID: 1, Tag: "cm-entry", Email: "alice", Up: 12, Down: 34}},
+		generation: 41,
+		deltas:     []mieru.TrafficDelta{{InboundID: 1, Tag: "cm-entry", Email: "alice", Up: 12, Down: 34}},
 		destinations: []mieru.DestinationObservation{{
 			At: time.Unix(123, 0), InboundID: 1, Tag: "cm-entry", Email: "alice", Target: "example.com", TargetType: mieru.DestinationTypeDomain,
 		}},
@@ -90,6 +96,9 @@ func TestMieruJobSubmitsClientOnlyTrafficAndOnlineState(t *testing.T) {
 	}
 	if !reflect.DeepEqual(manager.reconciled, desired) {
 		t.Fatalf("reconciled = %+v", manager.reconciled)
+	}
+	if manager.reconcileGen != manager.generation {
+		t.Fatalf("reconcile generation = %d, want snapshot %d", manager.reconcileGen, manager.generation)
 	}
 	if len(collector.observations) != 1 || collector.observations[0].Email != "alice" || collector.observations[0].InboundTag != "cm-entry" || collector.observations[0].Target != "example.com" {
 		t.Fatalf("destination observations = %+v", collector.observations)

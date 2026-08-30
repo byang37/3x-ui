@@ -32,10 +32,14 @@ func (i *instance) acceptLoop() {
 	for {
 		accepted, err := i.server.Accept()
 		if err != nil {
-			if !i.stopping.Load() || (!errors.Is(err, net.ErrClosed) && !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrClosedPipe)) {
-				logger.Warningf("Mieru inbound ID %d (%s) accept loop at bridge endpoint %s: %v", i.config.ID, i.config.Tag, i.bridgeEndpoint(), err)
+			if i.stopping.Load() {
+				if !errors.Is(err, net.ErrClosed) && !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrClosedPipe) {
+					logger.Warningf("Mieru inbound ID %d (%s) accept loop at bridge endpoint %s: %v", i.config.ID, i.config.Tag, i.bridgeEndpoint(), err)
+				}
+				return
 			}
-			return
+			logger.Warningf("Mieru inbound ID %d (%s) rejected connection at bridge endpoint %s: %v", i.config.ID, i.config.Tag, i.bridgeEndpoint(), err)
+			continue
 		}
 		session := i.traffic.Begin(i.config.ID, i.config.Tag, accepted.User, accepted.Conn)
 		credential, ok := i.bridgeCredential(accepted.User)

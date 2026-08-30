@@ -24,6 +24,7 @@ type fakeRuntimeServer struct {
 	started   int
 	stopped   int
 	acceptErr error
+	startErr  error
 }
 
 func newFakeRuntimeServer() *fakeRuntimeServer {
@@ -34,7 +35,7 @@ func (s *fakeRuntimeServer) Start() error {
 	s.startMu.Lock()
 	s.started++
 	s.startMu.Unlock()
-	return nil
+	return s.startErr
 }
 
 func (s *fakeRuntimeServer) Accept() (acceptedConnection, error) {
@@ -162,6 +163,41 @@ func TestManagerChangedPasswordReplacesServerAndClosesUserSessions(t *testing.T)
 	}
 }
 
+func TestManagerRetriesIdenticalReplacementAfterStartFailure(t *testing.T) {
+	var created []*fakeRuntimeServer
+	manager := newManagerWithFactory(func(InstanceConfig) (runtimeServer, error) {
+		server := newFakeRuntimeServer()
+		if len(created) == 1 {
+			server.startErr = errors.New("replacement start failed")
+		}
+		created = append(created, server)
+		return server, nil
+	})
+	t.Cleanup(manager.StopAll)
+
+	before := managerTestConfig(9223, "retry-replacement", []User{{Name: "alice", Password: "old"}})
+	if err := manager.Ensure(before); err != nil {
+		t.Fatalf("Ensure initial instance: %v", err)
+	}
+	after := before
+	after.Users = []User{{Name: "alice", Password: "new"}}
+	if err := manager.Ensure(after); err == nil {
+		t.Fatal("replacement start unexpectedly succeeded")
+	}
+	if err := manager.Ensure(after); err != nil {
+		t.Fatalf("retry identical replacement: %v", err)
+	}
+	if len(created) != 3 {
+		t.Fatalf("created %d servers, want 3", len(created))
+	}
+	manager.mu.Lock()
+	current := manager.instances[after.ID]
+	manager.mu.Unlock()
+	if current == nil || current.server != created[2] {
+		t.Fatal("retry did not install the successfully started replacement")
+	}
+}
+
 func TestManagerReconcileRemovesMissingInbound(t *testing.T) {
 	servers := make(map[int]*fakeRuntimeServer)
 	manager := newManagerWithFactory(func(config InstanceConfig) (runtimeServer, error) {
@@ -184,6 +220,91 @@ func TestManagerReconcileRemovesMissingInbound(t *testing.T) {
 	_, stopped := servers[second.ID].counts()
 	if stopped != 1 {
 		t.Fatalf("removed server stopped %d times, want 1", stopped)
+	}
+}
+
+func TestManagerReconcileDoesNotRemoveConcurrentEnsure(t *testing.T) {
+	factoryEntered := make(chan struct{})
+	releaseFactory := make(chan struct{})
+	var factoryCalls int
+	manager := newManagerWithFactory(func(InstanceConfig) (runtimeServer, error) {
+		factoryCalls++
+		if factoryCalls == 2 {
+			close(factoryEntered)
+			<-releaseFactory
+		}
+		return newFakeRuntimeServer(), nil
+	})
+	t.Cleanup(manager.StopAll)
+
+	stale := managerTestConfig(9220, "stale-reconcile", []User{{Name: "alice", Password: "old"}})
+	if err := manager.Ensure(stale); err != nil {
+		t.Fatalf("Ensure initial instance: %v", err)
+	}
+	changed := stale
+	changed.Users = []User{{Name: "alice", Password: "new"}}
+	concurrent := managerTestConfig(9221, "concurrent-ensure", []User{{Name: "bob", Password: "secret"}})
+
+	reconcileDone := make(chan error, 1)
+	go func() { reconcileDone <- manager.Reconcile([]InstanceConfig{changed}) }()
+	select {
+	case <-factoryEntered:
+	case <-time.After(time.Second):
+		t.Fatal("Reconcile did not enter replacement factory")
+	}
+
+	ensureDone := make(chan error, 1)
+	go func() { ensureDone <- manager.Ensure(concurrent) }()
+	// Let the concurrent Ensure queue for the manager lock before Reconcile
+	// advances from its per-item Ensure to the missing-instance scan.
+	time.Sleep(20 * time.Millisecond)
+	close(releaseFactory)
+
+	select {
+	case err := <-reconcileDone:
+		if err != nil {
+			t.Fatalf("Reconcile: %v", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("Reconcile did not complete")
+	}
+	select {
+	case err := <-ensureDone:
+		if err != nil {
+			t.Fatalf("concurrent Ensure: %v", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("concurrent Ensure did not complete")
+	}
+
+	manager.mu.Lock()
+	current := manager.instances[concurrent.ID]
+	manager.mu.Unlock()
+	if current == nil {
+		t.Fatal("stale Reconcile removed the concurrently ensured instance")
+	}
+}
+
+func TestManagerRejectsReconcileSnapshotOlderThanInteractiveEnsure(t *testing.T) {
+	manager := newManagerWithFactory(func(InstanceConfig) (runtimeServer, error) {
+		return newFakeRuntimeServer(), nil
+	})
+	t.Cleanup(manager.StopAll)
+
+	generation := manager.Generation()
+	concurrent := managerTestConfig(9222, "newer-interactive-state", []User{{Name: "alice", Password: "secret"}})
+	if err := manager.Ensure(concurrent); err != nil {
+		t.Fatalf("Ensure newer state: %v", err)
+	}
+	if err := manager.ReconcileAt(nil, generation); !errors.Is(err, ErrStaleReconcile) {
+		t.Fatalf("ReconcileAt stale generation error = %v, want %v", err, ErrStaleReconcile)
+	}
+
+	manager.mu.Lock()
+	current := manager.instances[concurrent.ID]
+	manager.mu.Unlock()
+	if current == nil {
+		t.Fatal("stale reconcile removed instance installed by newer interactive mutation")
 	}
 }
 
@@ -386,7 +507,7 @@ type diagnosticRuntimeServer struct {
 
 func newDiagnosticRuntimeServer() *diagnosticRuntimeServer {
 	return &diagnosticRuntimeServer{
-		results: make(chan diagnosticAcceptResult, 1),
+		results: make(chan diagnosticAcceptResult, 2),
 		stop:    make(chan struct{}),
 	}
 }
@@ -473,6 +594,32 @@ func TestInstanceLogsUnexpectedAcceptError(t *testing.T) {
 	assertDiagnosticLog(t, "unexpected accept diagnostic failure", config, endpoint, "", config.Users[0].Password, BridgeCredentialFor(config.ID, config.Users[0]).Password)
 }
 
+func TestInstanceContinuesAcceptingAfterConnectionError(t *testing.T) {
+	config := managerTestConfig(9219, "recoverable-accept", []User{{Name: "alice", Password: "secret"}})
+	endpoint := BridgeEndpoint{Host: "127.0.0.1", Port: 1089}
+	server := newDiagnosticRuntimeServer()
+	proxySide, clientSide := net.Pipe()
+	t.Cleanup(func() {
+		_ = proxySide.Close()
+		_ = clientSide.Close()
+	})
+	server.results <- diagnosticAcceptResult{err: errors.New("malformed SOCKS request")}
+	server.results <- diagnosticAcceptResult{accepted: acceptedConnection{Conn: proxySide, User: "unknown"}}
+
+	inst, err := startInstance(config, endpoint, server, NewTrafficStore())
+	if err != nil {
+		t.Fatalf("startInstance: %v", err)
+	}
+	t.Cleanup(inst.stop)
+
+	_ = clientSide.SetReadDeadline(time.Now().Add(time.Second))
+	if _, err := clientSide.Read(make([]byte, 1)); err == nil {
+		t.Fatal("connection after recoverable Accept error was not handled")
+	} else if netErr, ok := err.(net.Error); ok && netErr.Timeout() {
+		t.Fatal("accept loop stopped after a recoverable connection error")
+	}
+}
+
 func TestInstanceLogsUnknownAcceptedUser(t *testing.T) {
 	config := managerTestConfig(9211, "diagnostic-user", []User{{Name: "alice", Password: "mieru-password-user"}})
 	endpoint := BridgeEndpoint{Host: "127.0.0.1", Port: 1081}
@@ -494,7 +641,7 @@ func TestInstanceLogsUnknownAcceptedUser(t *testing.T) {
 
 func TestInstanceLogsBridgeFailureWithoutCredentials(t *testing.T) {
 	config := managerTestConfig(9212, "diagnostic-bridge", []User{{Name: "alice", Password: "mieru-password-bridge"}})
-	endpoint := closedBridgeEndpoint(t)
+	endpoint := BridgeEndpoint{Host: "127.0.0.1", Port: 0}
 	server := newDiagnosticRuntimeServer()
 	proxySide, clientSide := net.Pipe()
 	t.Cleanup(func() {
@@ -578,19 +725,6 @@ func TestInstanceDoesNotLogAcceptShutdownErrorsAfterStop(t *testing.T) {
 			assertDiagnosticLogAbsent(t, marker)
 		})
 	}
-}
-
-func closedBridgeEndpoint(t *testing.T) BridgeEndpoint {
-	t.Helper()
-	listener, err := net.Listen("tcp4", "127.0.0.1:0")
-	if err != nil {
-		t.Fatalf("listen: %v", err)
-	}
-	endpoint := BridgeEndpoint{Host: "127.0.0.1", Port: listener.Addr().(*net.TCPAddr).Port}
-	if err := listener.Close(); err != nil {
-		t.Fatalf("close listener: %v", err)
-	}
-	return endpoint
 }
 
 func assertDiagnosticLog(t *testing.T, reason string, config InstanceConfig, endpoint BridgeEndpoint, username string, passwords ...string) {

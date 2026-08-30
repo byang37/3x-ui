@@ -1,6 +1,7 @@
 package job
 
 import (
+	"errors"
 	"time"
 
 	"github.com/mhsanaei/3x-ui/v3/internal/logger"
@@ -16,7 +17,8 @@ type mieruJobService interface {
 }
 
 type mieruJobManager interface {
-	Reconcile([]mieru.InstanceConfig) error
+	Generation() uint64
+	ReconcileAt([]mieru.InstanceConfig, uint64) error
 	CollectTraffic() ([]mieru.TrafficDelta, []string)
 	CollectDestinations() []mieru.DestinationObservation
 }
@@ -40,12 +42,16 @@ func newMieruJob(inboundService mieruJobService, manager mieruJobManager, destin
 }
 
 func (j *MieruJob) Run() {
+	generation := j.manager.Generation()
 	desired, err := j.service.DesiredMieruInstances()
 	if err != nil {
 		logger.Warning("mieru job: get desired instances failed:", err)
 		return
 	}
-	if err := j.manager.Reconcile(desired); err != nil {
+	if err := j.manager.ReconcileAt(desired, generation); err != nil {
+		if errors.Is(err, mieru.ErrStaleReconcile) {
+			return
+		}
 		logger.Warning("mieru job: reconcile failed:", err)
 		return
 	}
