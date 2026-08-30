@@ -6,6 +6,7 @@ import (
 	"io"
 	"net"
 	"strconv"
+	"sync/atomic"
 
 	"github.com/mhsanaei/3x-ui/v3/internal/logger"
 )
@@ -15,6 +16,7 @@ type instance struct {
 	endpoint BridgeEndpoint
 	server   runtimeServer
 	traffic  *TrafficStore
+	stopping atomic.Bool
 }
 
 func startInstance(config InstanceConfig, endpoint BridgeEndpoint, server runtimeServer, traffic *TrafficStore) (*instance, error) {
@@ -30,7 +32,7 @@ func (i *instance) acceptLoop() {
 	for {
 		accepted, err := i.server.Accept()
 		if err != nil {
-			if !errors.Is(err, net.ErrClosed) && !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrClosedPipe) {
+			if !i.stopping.Load() || (!errors.Is(err, net.ErrClosed) && !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrClosedPipe)) {
 				logger.Warningf("Mieru inbound ID %d (%s) accept loop at bridge endpoint %s: %v", i.config.ID, i.config.Tag, i.bridgeEndpoint(), err)
 			}
 			return
@@ -67,5 +69,6 @@ func (i *instance) bridgeCredential(name string) (BridgeCredential, bool) {
 }
 
 func (i *instance) stop() {
+	i.stopping.Store(true)
 	_ = i.server.Stop()
 }

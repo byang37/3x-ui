@@ -379,17 +379,15 @@ type diagnosticAcceptResult struct {
 }
 
 type diagnosticRuntimeServer struct {
-	results  chan diagnosticAcceptResult
-	stop     chan struct{}
-	once     sync.Once
-	accepted chan struct{}
+	results chan diagnosticAcceptResult
+	stop    chan struct{}
+	once    sync.Once
 }
 
 func newDiagnosticRuntimeServer() *diagnosticRuntimeServer {
 	return &diagnosticRuntimeServer{
-		results:  make(chan diagnosticAcceptResult, 1),
-		stop:     make(chan struct{}),
-		accepted: make(chan struct{}, 1),
+		results: make(chan diagnosticAcceptResult, 1),
+		stop:    make(chan struct{}),
 	}
 }
 
@@ -402,10 +400,6 @@ func (s *diagnosticRuntimeServer) Accept() (acceptedConnection, error) {
 	case <-s.stop:
 		result.err = net.ErrClosed
 	}
-	select {
-	case s.accepted <- struct{}{}:
-	default:
-	}
 	return result.accepted, result.err
 }
 
@@ -414,12 +408,54 @@ func (s *diagnosticRuntimeServer) Stop() error {
 	return nil
 }
 
-func (s *diagnosticRuntimeServer) awaitAccept(t *testing.T) {
+type shutdownErrorRuntimeServer struct {
+	err         error
+	accepted    chan struct{}
+	stopEntered chan struct{}
+	release     chan struct{}
+	once        sync.Once
+}
+
+func newShutdownErrorRuntimeServer(err error) *shutdownErrorRuntimeServer {
+	return &shutdownErrorRuntimeServer{
+		err:         err,
+		accepted:    make(chan struct{}),
+		stopEntered: make(chan struct{}),
+		release:     make(chan struct{}),
+	}
+}
+
+func (s *shutdownErrorRuntimeServer) Start() error { return nil }
+
+func (s *shutdownErrorRuntimeServer) Accept() (acceptedConnection, error) {
+	close(s.accepted)
+	<-s.release
+	return acceptedConnection{}, s.err
+}
+
+func (s *shutdownErrorRuntimeServer) Stop() error {
+	s.once.Do(func() {
+		close(s.stopEntered)
+		close(s.release)
+	})
+	return nil
+}
+
+func (s *shutdownErrorRuntimeServer) awaitAccept(t *testing.T) {
 	t.Helper()
 	select {
 	case <-s.accepted:
 	case <-time.After(time.Second):
 		t.Fatal("runtime server Accept was not called")
+	}
+}
+
+func (s *shutdownErrorRuntimeServer) awaitStop(t *testing.T) {
+	t.Helper()
+	select {
+	case <-s.stopEntered:
+	case <-time.After(time.Second):
+		t.Fatal("runtime server Stop was not called")
 	}
 }
 
@@ -480,7 +516,7 @@ func TestInstanceLogsBridgeFailureWithoutCredentials(t *testing.T) {
 	assertDiagnosticLog(t, "dial xray SOCKS bridge", config, endpoint, "alice", config.Users[0].Password, BridgeCredentialFor(config.ID, config.Users[0]).Password)
 }
 
-func TestInstanceDoesNotLogNormalAcceptShutdownErrors(t *testing.T) {
+func TestInstanceLogsAcceptShutdownErrorsBeforeStop(t *testing.T) {
 	for _, test := range []struct {
 		name string
 		err  error
@@ -490,17 +526,54 @@ func TestInstanceDoesNotLogNormalAcceptShutdownErrors(t *testing.T) {
 		{name: "closed pipe", err: io.ErrClosedPipe},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			config := managerTestConfig(9213, "normal-accept-shutdown", nil)
+			config := managerTestConfig(9213, "unexpected-accept-shutdown", nil)
 			endpoint := BridgeEndpoint{Host: "127.0.0.1", Port: 1083}
 			server := newDiagnosticRuntimeServer()
-			marker := fmt.Sprintf("normal Mieru accept shutdown %s", test.name)
+			marker := fmt.Sprintf("unexpected Mieru accept shutdown %s", test.name)
 			server.results <- diagnosticAcceptResult{err: fmt.Errorf("%s: %w", marker, test.err)}
 			inst, err := startInstance(config, endpoint, server, NewTrafficStore())
 			if err != nil {
 				t.Fatalf("startInstance: %v", err)
 			}
 			t.Cleanup(inst.stop)
+
+			assertDiagnosticLog(t, marker, config, endpoint, "")
+		})
+	}
+}
+
+func TestInstanceDoesNotLogAcceptShutdownErrorsAfterStop(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		err  error
+	}{
+		{name: "closed network connection", err: net.ErrClosed},
+		{name: "end of file", err: io.EOF},
+		{name: "closed pipe", err: io.ErrClosedPipe},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			config := managerTestConfig(9214, "stopped-accept-shutdown", nil)
+			endpoint := BridgeEndpoint{Host: "127.0.0.1", Port: 1084}
+			marker := fmt.Sprintf("stopped Mieru accept shutdown %s", test.name)
+			server := newShutdownErrorRuntimeServer(fmt.Errorf("%s: %w", marker, test.err))
+			inst, err := startInstance(config, endpoint, server, NewTrafficStore())
+			if err != nil {
+				t.Fatalf("startInstance: %v", err)
+			}
+			t.Cleanup(inst.stop)
 			server.awaitAccept(t)
+
+			stopDone := make(chan struct{})
+			go func() {
+				inst.stop()
+				close(stopDone)
+			}()
+			server.awaitStop(t)
+			select {
+			case <-stopDone:
+			case <-time.After(time.Second):
+				t.Fatal("instance stop did not complete")
+			}
 
 			assertDiagnosticLogAbsent(t, marker)
 		})
