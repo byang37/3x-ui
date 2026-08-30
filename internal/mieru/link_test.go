@@ -4,6 +4,8 @@ import (
 	"testing"
 
 	"github.com/enfein/mieru/v3/pkg/appctl"
+	"github.com/enfein/mieru/v3/pkg/appctl/appctlpb"
+	"github.com/enfein/mieru/v3/pkg/common"
 )
 
 func TestBuildShareLinksRoundTripsThroughOfficialParser(t *testing.T) {
@@ -43,5 +45,53 @@ func TestBuildShareLinksRoundTripsThroughOfficialParser(t *testing.T) {
 	}
 	if server.GetPortBindings()[1].GetPortRange() != "20000-20002" || server.GetPortBindings()[1].GetProtocol().String() != "UDP" {
 		t.Fatalf("udp binding = %+v", server.GetPortBindings()[1])
+	}
+}
+
+func TestBuildClientConfigJSONProducesOfficialFullConfig(t *testing.T) {
+	raw, err := BuildClientConfigJSON([]ShareConfig{
+		{
+			Username:     "alice",
+			Password:     "secret",
+			Address:      "cm.example.com",
+			ProfileName:  "CM entry",
+			PortBindings: []PortBinding{{Port: 17701, Protocol: TransportTCP}},
+			MTU:          1400,
+		},
+		{
+			Username:     "alice",
+			Password:     "secret",
+			Address:      "211.136.122.188",
+			ProfileName:  "CM backup",
+			PortBindings: []PortBinding{{PortRange: "17702-17705", Protocol: TransportUDP}},
+		},
+	})
+	if err != nil {
+		t.Fatalf("BuildClientConfigJSON: %v", err)
+	}
+
+	config := &appctlpb.ClientConfig{}
+	if err := common.UnmarshalJSON(raw, config); err != nil {
+		t.Fatalf("official JSON parser rejected config: %v\n%s", err, raw)
+	}
+	if err := appctl.ValidateFullClientConfig(config); err != nil {
+		t.Fatalf("official validator rejected config: %v\n%s", err, raw)
+	}
+	if config.GetActiveProfile() != "CM entry" || config.GetSocks5Port() != 1080 || config.GetRpcPort() != 0 {
+		t.Fatalf("client defaults = active %q, socks5 %d, rpc %d", config.GetActiveProfile(), config.GetSocks5Port(), config.GetRpcPort())
+	}
+	if len(config.GetProfiles()) != 2 {
+		t.Fatalf("profiles = %d, want 2", len(config.GetProfiles()))
+	}
+	primary := config.GetProfiles()[0]
+	if primary.GetUser().GetName() != "alice" || primary.GetUser().GetPassword() != "secret" || primary.GetMtu() != 1400 {
+		t.Fatalf("primary profile = %+v", primary)
+	}
+	if got := primary.GetServers()[0].GetDomainName(); got != "cm.example.com" {
+		t.Fatalf("primary domain = %q", got)
+	}
+	backup := config.GetProfiles()[1].GetServers()[0]
+	if backup.GetIpAddress() != "211.136.122.188" || backup.GetPortBindings()[0].GetPortRange() != "17702-17705" {
+		t.Fatalf("backup server = %+v", backup)
 	}
 }

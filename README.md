@@ -17,7 +17,7 @@ This fork follows [MHSanaei/3x-ui](https://github.com/MHSanaei/3x-ui) and adds a
 | Mieru traffic | — | Per-client upload/download counters and online status |
 | Per-client routing | — | Route clients sharing one Mieru inbound through different Xray outbounds |
 | Destination visibility | — | Approximate per-client domain/IP traffic, independent of the Xray access log |
-| Mieru sharing | — | `mierus://` links, QR codes, and raw subscription output |
+| Mieru sharing | — | `mierus://` links plus official mieru ClientConfig JSON |
 | Traffic multiplier | Not available | Configurable weighted traffic accounting per inbound |
 
 ## Embedded Mieru Inbound
@@ -43,7 +43,8 @@ Destination byte values are estimates: traffic deltas are distributed among rece
 ## Share Links and Subscriptions
 
 - Client copy/QR actions and the standard raw subscription can emit official `mierus://` links.
-- Mieru entries are intentionally omitted from JSON and Clash/Mihomo subscription output in this pre-release.
+- Subscriptions that contain an enabled Mieru client expose `/mieru/{subId}` on the subscription page. It returns a complete JSON configuration accepted by the official `mieru apply config` command, including all matching Mieru profiles and the published custom share address.
+- The existing `/json/` endpoint remains Xray-only, and Mieru entries remain omitted from Clash/Mihomo output. The new Mieru endpoint does not change either format's schema.
 - Existing non-Mieru subscription formats retain their upstream behavior.
 
 ## Inbound Traffic Multiplier

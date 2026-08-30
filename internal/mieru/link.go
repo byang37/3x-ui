@@ -8,6 +8,7 @@ import (
 	"github.com/enfein/mieru/v3/apis/trafficpattern"
 	"github.com/enfein/mieru/v3/pkg/appctl"
 	"github.com/enfein/mieru/v3/pkg/appctl/appctlpb"
+	"github.com/enfein/mieru/v3/pkg/common"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -22,6 +23,49 @@ type ShareConfig struct {
 }
 
 func BuildShareLinks(config ShareConfig) ([]string, error) {
+	profile, err := buildClientProfile(config)
+	if err != nil {
+		return nil, err
+	}
+	return appctl.ClientProfileToMultiURLs(profile)
+}
+
+// BuildClientConfigJSON renders profiles as a complete configuration accepted
+// by the official mieru client on a fresh installation.
+func BuildClientConfigJSON(configs []ShareConfig) ([]byte, error) {
+	if len(configs) == 0 {
+		return nil, fmt.Errorf("mieru client config has no profiles")
+	}
+	profiles := make([]*appctlpb.ClientProfile, 0, len(configs))
+	seenNames := make(map[string]struct{}, len(configs))
+	for _, config := range configs {
+		profile, err := buildClientProfile(config)
+		if err != nil {
+			return nil, err
+		}
+		name := profile.GetProfileName()
+		if _, exists := seenNames[name]; exists {
+			return nil, fmt.Errorf("duplicate mieru profile name %q", name)
+		}
+		seenNames[name] = struct{}{}
+		profiles = append(profiles, profile)
+	}
+
+	clientConfig := &appctlpb.ClientConfig{
+		Profiles:        profiles,
+		ActiveProfile:   proto.String(profiles[0].GetProfileName()),
+		RpcPort:         proto.Int32(0),
+		Socks5Port:      proto.Int32(1080),
+		LoggingLevel:    appctlpb.LoggingLevel_INFO.Enum(),
+		Socks5ListenLAN: proto.Bool(false),
+	}
+	if err := appctl.ValidateFullClientConfig(clientConfig); err != nil {
+		return nil, fmt.Errorf("validate mieru client config: %w", err)
+	}
+	return common.MarshalJSON(clientConfig)
+}
+
+func buildClientProfile(config ShareConfig) (*appctlpb.ClientProfile, error) {
 	if err := validateUser(config.Username, config.Password); err != nil {
 		return nil, err
 	}
@@ -73,5 +117,5 @@ func BuildShareLinks(config ShareConfig) ([]string, error) {
 		server.PortBindings = append(server.PortBindings, pbBinding)
 	}
 	profile.Servers = []*appctlpb.ServerEndpoint{server}
-	return appctl.ClientProfileToMultiURLs(profile)
+	return profile, nil
 }

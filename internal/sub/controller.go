@@ -59,6 +59,7 @@ type SUBController struct {
 	subPath            string
 	subJsonPath        string
 	subClashPath       string
+	subMieruPath       string
 	subClashAutoDetect bool
 	clashUserAgent     *regexp.Regexp
 	jsonAutoDetect     bool
@@ -72,11 +73,14 @@ type SUBController struct {
 	subService      *SubService
 	subJsonService  *SubJsonService
 	subClashService *SubClashService
+	subMieruService *MieruJSONService
 	settingService  service.SettingService
 
 	subTemplateMu    sync.RWMutex
 	subTemplateCache map[string]*cachedSubTemplate
 }
+
+const defaultMieruJSONPath = "/mieru/"
 
 type subControllerConfig struct {
 	subPath      string
@@ -240,6 +244,7 @@ func NewSUBController(g *gin.RouterGroup, options ...SUBControllerOption) *SUBCo
 	for _, option := range options {
 		option(&config)
 	}
+	mieruPath := chooseMieruJSONPath(config)
 
 	sub := NewSubService(config.remarkTemplate)
 	a := &SUBController{
@@ -257,6 +262,7 @@ func NewSUBController(g *gin.RouterGroup, options ...SUBControllerOption) *SUBCo
 		subPath:            config.subPath,
 		subJsonPath:        config.subJsonPath,
 		subClashPath:       config.subClashPath,
+		subMieruPath:       mieruPath,
 		subClashAutoDetect: config.subClashAutoDetect,
 		clashUserAgent:     compileUserAgentRegex("Clash/Mihomo", config.subClashUserAgentRegex, service.DefaultSubClashUserAgentRegex),
 		jsonAutoDetect:     config.subJsonAutoDetect,
@@ -270,11 +276,37 @@ func NewSUBController(g *gin.RouterGroup, options ...SUBControllerOption) *SUBCo
 		subService:      sub,
 		subJsonService:  NewSubJsonService(config.subJsonMux, config.subJsonRules, config.subJsonFinalMask, sub),
 		subClashService: NewSubClashService(config.subClashEnableRouting, config.subClashRules, sub),
+		subMieruService: NewMieruJSONService(sub),
 
 		subTemplateCache: map[string]*cachedSubTemplate{},
 	}
 	a.initRouter(g)
 	return a
+}
+
+func chooseMieruJSONPath(config subControllerConfig) string {
+	used := map[string]struct{}{normalizeSubscriptionPath(config.subPath): {}}
+	if config.subJsonEnabled {
+		used[normalizeSubscriptionPath(config.subJsonPath)] = struct{}{}
+	}
+	if config.subClashEnabled {
+		used[normalizeSubscriptionPath(config.subClashPath)] = struct{}{}
+	}
+	for suffix := 0; ; suffix++ {
+		candidate := defaultMieruJSONPath
+		if suffix == 1 {
+			candidate = "/mieru-json/"
+		} else if suffix > 1 {
+			candidate = fmt.Sprintf("/mieru-json-%d/", suffix)
+		}
+		if _, exists := used[normalizeSubscriptionPath(candidate)]; !exists {
+			return candidate
+		}
+	}
+}
+
+func normalizeSubscriptionPath(path string) string {
+	return "/" + strings.Trim(path, "/") + "/"
 }
 
 // initRouter registers HTTP routes for subscription links and JSON endpoints
@@ -293,6 +325,9 @@ func (a *SUBController) initRouter(g *gin.RouterGroup) {
 		gClash.GET(":subid", a.subClashs)
 		gClash.HEAD(":subid", a.subClashs)
 	}
+	gMieru := g.Group(a.subMieruPath)
+	gMieru.GET(":subid", a.subMieruJSONs)
+	gMieru.HEAD(":subid", a.subMieruJSONs)
 }
 
 // maybeServeSubPage renders the HTML info page when the request comes from a
@@ -348,13 +383,29 @@ func (a *SUBController) buildSubPageData(c *gin.Context) (PageData, bool) {
 	if !a.clashEnabled {
 		subClashURL = ""
 	}
+	subMieruURL := ""
+	if hasMieruSubscriptionLink(subs) {
+		subMieruURL = subReq.BuildMieruURL(a.subMieruPath, subId)
+	}
 	basePath, exists := c.Get("base_path")
 	if !exists {
 		basePath = "/"
 	}
 	basePathStr := basePath.(string)
 	page := subReq.BuildPageData(subId, hostHeader, traffic, lastOnline, subs, emails, subURL, subJsonURL, subClashURL, basePathStr, a.subTitle, a.subSupportUrl)
+	page.SubMieruUrl = subMieruURL
 	return page, true
+}
+
+func hasMieruSubscriptionLink(subs []string) bool {
+	for _, sub := range subs {
+		for _, link := range splitLinkLines(sub) {
+			if strings.HasPrefix(link, "mierus://") {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func dedupeEmails(emails []string) []string {
@@ -584,6 +635,7 @@ func (a *SUBController) subPageContext(page PageData) map[string]any {
 		"subUrl":        page.SubUrl,
 		"subJsonUrl":    page.SubJsonUrl,
 		"subClashUrl":   page.SubClashUrl,
+		"subMieruUrl":   page.SubMieruUrl,
 		"subTitle":      page.SubTitle,
 		"subSupportUrl": page.SubSupportUrl,
 		"links":         page.Result,
@@ -685,6 +737,40 @@ func (a *SUBController) serveJsonBody(c *gin.Context, alwaysReturnArray bool, co
 	}
 
 	c.Data(200, contentType, []byte(jsonSub))
+	return true
+}
+
+func (a *SUBController) subMieruJSONs(c *gin.Context) {
+	rawDownload := strings.EqualFold(c.Query("view"), "raw")
+	if !rawDownload && a.maybeServeSubPage(c) {
+		return
+	}
+	if !a.serveMieruJSONBody(c, rawDownload) {
+		writeSubError(c, nil)
+	}
+}
+
+func (a *SUBController) serveMieruJSONBody(c *gin.Context, rawDownload bool) bool {
+	subID := c.Param("subid")
+	scheme, host, hostWithPort, _ := a.subService.ResolveRequest(c)
+	config, header, err := a.subMieruService.GetJSON(subID, host)
+	if err != nil {
+		writeSubError(c, err)
+		return true
+	}
+	if config == "" {
+		return false
+	}
+	profileURL := a.subProfileUrl
+	if profileURL == "" {
+		profileURL = fmt.Sprintf("%s://%s%s", scheme, hostWithPort, c.Request.RequestURI)
+	}
+	a.ApplyCommonHeaders(c, header, a.updateInterval, a.subTitle, a.subSupportUrl, profileURL, a.subAnnounce, a.subEnableRouting, a.subRoutingRules, a.subHideSettings)
+	setNoCacheHeaders(c)
+	if rawDownload {
+		c.Writer.Header().Set("Content-Disposition", `attachment; filename="mieru-client.json"`)
+	}
+	c.Data(http.StatusOK, "application/json; charset=utf-8", []byte(config))
 	return true
 }
 

@@ -58,6 +58,7 @@ const lastOnlineMs = Number(subData.lastOnline || 0);
 const subUrl = subData.subUrl || '';
 const subJsonUrl = subData.subJsonUrl || '';
 const subClashUrl = subData.subClashUrl || '';
+const subMieruUrl = subData.subMieruUrl || '';
 const subTitle = subData.subTitle || '';
 const links: string[] = Array.isArray(subData.links) ? subData.links : [];
 const linkEmails: string[] = Array.isArray(subData.emails) ? subData.emails : [];
@@ -310,7 +311,7 @@ export default function SubPage() {
                   isActive={isActive}
                 />
 
-                {(subUrl || subJsonUrl || subClashUrl) && (
+                {(subUrl || subJsonUrl || subClashUrl || subMieruUrl) && (
                   <>
                     <Divider>{t('subscription.title')}</Divider>
                     <div className="links-section">
@@ -421,6 +422,34 @@ export default function SubPage() {
                             >
                               <Button size="small" icon={<QrcodeOutlined />} aria-label="QR" title="QR" />
                             </Popover>
+                          </div>
+                        </div>
+                      )}
+                      {subMieruUrl && (
+                        <div className="sub-link-row">
+                          <Tooltip title="Official mieru ClientConfig JSON">
+                            <Tag color="cyan" className="sub-link-tag">MIERU JSON</Tag>
+                          </Tooltip>
+                          <a
+                            href={subMieruUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="sub-link-title sub-link-anchor"
+                            title={subMieruUrl}
+                          >
+                            {sId}
+                          </a>
+                          <div className="sub-link-actions">
+                            <Button
+                              size="small"
+                              href={appendRawView(subMieruUrl)}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              icon={<DownloadOutlined />}
+                              aria-label={t('download')}
+                              title={t('download')}
+                            />
+                            <Button size="small" icon={<CopyOutlined />} onClick={() => copy(subMieruUrl)} aria-label={t('copy')} title={t('copy')} />
                           </div>
                         </div>
                       )}

@@ -14,6 +14,7 @@ interface SubPageData {
   subUrl?: string;
   subJsonUrl?: string;
   subClashUrl?: string;
+  subMieruUrl?: string;
   subTitle?: string;
   links?: string[];
   emails?: string[];

@@ -17,7 +17,7 @@
 | Mieru 流量 | — | 每用户上传/下载统计和在线状态 |
 | 按客户端路由 | — | 同一 Mieru 入站中的不同客户端可指定不同 Xray 出站 |
 | 访问目标 | — | 按用户近似统计域名/IP 流量，不依赖 Xray access log |
-| Mieru 分享 | — | `mierus://` 链接、二维码和原始订阅输出 |
+| Mieru 分享 | — | `mierus://` 链接和官方 mieru ClientConfig JSON |
 | 入站流量倍率 | 不支持 | 可为每个入站配置加权流量统计 |
 
 ## 内嵌 Mieru 入站
@@ -43,7 +43,8 @@
 ## 分享链接与订阅
 
 - 面板中的复制链接、二维码和标准原始订阅可以生成官方 `mierus://` 链接。
-- 此预发布版本暂时从 JSON 和 Clash/Mihomo 订阅中省略 Mieru 节点。
+- 包含已启用 Mieru 客户端的订阅会在订阅页面显示 `/mieru/{subId}`。该端点返回可供官方 `mieru apply config` 使用的完整客户端 JSON，包括当前订阅的全部 Mieru Profile 和对外发布的自定义分享地址。
+- 原有 `/json/` 端点仍然只生成 Xray 配置，Clash/Mihomo 也继续省略 Mieru；新增端点不会改变这两种格式的结构。
 - 非 Mieru 协议的现有订阅格式保持原版行为。
 
 ## 入站流量倍率

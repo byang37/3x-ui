@@ -2514,6 +2514,7 @@ type PageData struct {
 	SubUrl        string
 	SubJsonUrl    string
 	SubClashUrl   string
+	SubMieruUrl   string
 	SubTitle      string
 	SubSupportUrl string
 	Result        []string
@@ -2608,6 +2609,23 @@ func (s *SubService) BuildURLs(subPath, subJsonPath, subClashPath, subId string)
 	subClashURL = s.buildSingleURL(configuredSubClashURI, jsonClashBase, subClashPath, subId)
 
 	return subURL, subJsonURL, subClashURL
+}
+
+// BuildMieruURL constructs the fixed official-mieru JSON endpoint. It shares
+// the externally configured subscription base but intentionally has no setting
+// of its own, keeping this additive format isolated from the original panel.
+func (s *SubService) BuildMieruURL(path, subID string) string {
+	if subID == "" {
+		return ""
+	}
+	configuredSubURI, _ := s.settingService.GetSubURI()
+	base := s.settingService.BuildSubURIBase(s.address)
+	if configuredSubURI != "" {
+		if derived := s.extractBaseFromURI(configuredSubURI); derived != "" {
+			base = derived
+		}
+	}
+	return s.buildSingleURL("", base, path, subID)
 }
 
 // extractBaseFromURI extracts scheme://host from a configured URI.

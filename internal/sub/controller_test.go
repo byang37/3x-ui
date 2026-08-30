@@ -13,6 +13,8 @@ import (
 	"testing/fstest"
 	"time"
 
+	"github.com/enfein/mieru/v3/pkg/appctl/appctlpb"
+	"github.com/enfein/mieru/v3/pkg/common"
 	"github.com/gin-gonic/gin"
 
 	"github.com/mhsanaei/3x-ui/v3/internal/database"
@@ -89,6 +91,14 @@ func TestNewSUBControllerOptions(t *testing.T) {
 	if configured.subPath != "/custom/" || !configured.jsonEnabled || configured.subEncrypt || configured.updateInterval != "24" {
 		t.Fatalf("configured values were not applied: path=%q json=%v encrypt=%v update=%q",
 			configured.subPath, configured.jsonEnabled, configured.subEncrypt, configured.updateInterval)
+	}
+}
+
+func TestMieruJSONPathDoesNotCollideWithConfiguredOriginalPaths(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	controller := NewSUBController(gin.New().Group("/"), WithSUBPath("/mieru/"))
+	if controller.subMieruPath != "/mieru-json/" {
+		t.Fatalf("Mieru path = %q, want collision-safe fallback", controller.subMieruPath)
 	}
 }
 
@@ -448,6 +458,87 @@ func TestFormatEndpointsRawViewBypassesBrowserPage(t *testing.T) {
 			}
 			if got := resp.Header().Get("Content-Type"); got != "text/html; charset=utf-8" {
 				t.Fatalf("Content-Type = %q, want HTML", got)
+			}
+		})
+	}
+}
+
+func TestMieruJSONEndpointServesOfficialConfigAndRejectsOtherSubscriptions(t *testing.T) {
+	seedSubDB(t)
+	seedMieruSubscriptionInbound(t, "mieru-sub", "alice", "CM entry", "211.136.122.188", true)
+	seedMieruSubscriptionInbound(t, "disabled-mieru-sub", "disabled-alice", "disabled", "211.136.122.188", false)
+	seedSubInbound(t, "vless-sub", "vless", 443, 1, `{"network":"tcp","security":"none"}`)
+	gin.SetMode(gin.TestMode)
+	router := newSubscriptionTestRouter(subscriptionTestRouterConfig{})
+
+	t.Run("official JSON download", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "http://sub.example.com/mieru/mieru-sub?view=raw", nil)
+		req.Header.Set("Accept", "text/html")
+		resp := httptest.NewRecorder()
+		router.ServeHTTP(resp, req)
+
+		if resp.Code != http.StatusOK {
+			t.Fatalf("status = %d, want 200; body=%s", resp.Code, resp.Body.String())
+		}
+		if got := resp.Header().Get("Content-Type"); got != "application/json; charset=utf-8" {
+			t.Fatalf("Content-Type = %q", got)
+		}
+		if got := resp.Header().Get("Content-Disposition"); got != `attachment; filename="mieru-client.json"` {
+			t.Fatalf("Content-Disposition = %q", got)
+		}
+		if got := resp.Header().Get("Cache-Control"); got != "no-cache, no-store, must-revalidate" {
+			t.Fatalf("Cache-Control = %q", got)
+		}
+		config := &appctlpb.ClientConfig{}
+		if err := common.UnmarshalJSON(resp.Body.Bytes(), config); err != nil {
+			t.Fatalf("official parser rejected endpoint body: %v\n%s", err, resp.Body.String())
+		}
+		if len(config.GetProfiles()) != 1 || config.GetProfiles()[0].GetUser().GetName() != "alice" {
+			t.Fatalf("profiles = %+v", config.GetProfiles())
+		}
+	})
+
+	t.Run("non-Mieru subscription", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "http://sub.example.com/mieru/vless-sub?view=raw", nil)
+		resp := httptest.NewRecorder()
+		router.ServeHTTP(resp, req)
+		if resp.Code != http.StatusNotFound {
+			t.Fatalf("status = %d, want 404; body=%s", resp.Code, resp.Body.String())
+		}
+	})
+}
+
+func TestSubscriptionPageAdvertisesMieruJSONOnlyWhenAvailable(t *testing.T) {
+	seedSubDB(t)
+	seedMieruSubscriptionInbound(t, "mieru-sub", "alice", "CM entry", "211.136.122.188", true)
+	seedSubInbound(t, "vless-sub", "vless", 443, 1, `{"network":"tcp","security":"none"}`)
+	gin.SetMode(gin.TestMode)
+	oldDistFS := distFS
+	distFS = testDistFS
+	t.Cleanup(func() { distFS = oldDistFS })
+	router := newSubscriptionTestRouter(subscriptionTestRouterConfig{})
+
+	tests := []struct {
+		name       string
+		path       string
+		want       string
+		wantStatus int
+	}{
+		{name: "Mieru subscription", path: "/sub/mieru-sub", want: `"subMieruUrl":"http://sub.example.com:2096/mieru/mieru-sub"`, wantStatus: http.StatusOK},
+		{name: "disabled Mieru subscription", path: "/sub/disabled-mieru-sub", wantStatus: http.StatusNotFound},
+		{name: "other subscription", path: "/sub/vless-sub", want: `"subMieruUrl":""`, wantStatus: http.StatusOK},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, "http://sub.example.com"+tt.path, nil)
+			req.Header.Set("Accept", "text/html")
+			resp := httptest.NewRecorder()
+			router.ServeHTTP(resp, req)
+			if resp.Code != tt.wantStatus {
+				t.Fatalf("status = %d, want %d; body=%s", resp.Code, tt.wantStatus, resp.Body.String())
+			}
+			if tt.want != "" && !strings.Contains(resp.Body.String(), tt.want) {
+				t.Fatalf("page body missing %s:\n%s", tt.want, resp.Body.String())
 			}
 		})
 	}
