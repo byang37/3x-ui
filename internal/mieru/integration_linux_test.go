@@ -246,10 +246,14 @@ func integrationSocksHandshake(conn net.Conn) (*mierumodel.Request, error) {
 	if _, err := io.ReadFull(conn, auth); err != nil {
 		return nil, err
 	}
-	if !bytes.Equal(auth, []byte{5, 1, 0}) {
+	if !bytes.Equal(auth, []byte{5, 1, 2}) {
 		return nil, fmt.Errorf("authentication = %v", auth)
 	}
-	if _, err := conn.Write([]byte{5, 0}); err != nil {
+	if _, err := conn.Write([]byte{5, 2}); err != nil {
+		return nil, err
+	}
+	credential := BridgeCredentialFor(301, User{Name: "alice", Password: "integration-password"})
+	if err := readFakePasswordAuth(conn, credential.Username, credential.Password); err != nil {
 		return nil, err
 	}
 	request := &mierumodel.Request{}

@@ -210,8 +210,10 @@ func TestInstanceAcceptLoopAttributesTrafficToAcceptedUser(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = listener.Close() })
+	config := managerTestConfig(9206, "accepted-user", []User{{Name: "alice", Password: "secret"}})
+	credential := BridgeCredentialFor(config.ID, config.Users[0])
 	serverErr := make(chan error, 1)
-	go func() { serverErr <- serveFakeTCPSocks(listener) }()
+	go func() { serverErr <- serveFakeTCPSocks(listener, credential) }()
 
 	proxySide, clientSide := net.Pipe()
 	t.Cleanup(func() {
@@ -228,7 +230,6 @@ func TestInstanceAcceptLoopAttributesTrafficToAcceptedUser(t *testing.T) {
 		},
 	}
 	store := NewTrafficStore()
-	config := managerTestConfig(9206, "accepted-user", []User{{Name: "alice", Password: "secret"}})
 	endpoint := BridgeEndpoint{Host: "127.0.0.1", Port: listener.Addr().(*net.TCPAddr).Port}
 	inst, err := startInstance(config, endpoint, server, store)
 	if err != nil {

@@ -22,14 +22,14 @@ type ProxyRequest struct {
 	Raw     []byte
 }
 
-func bridgeRequest(ctx context.Context, endpoint BridgeEndpoint, client net.Conn, request ProxyRequest, counter *SessionCounter) error {
+func bridgeRequest(ctx context.Context, endpoint BridgeEndpoint, credential BridgeCredential, client net.Conn, request ProxyRequest, counter *SessionCounter) error {
 	dialer := net.Dialer{Timeout: 10 * time.Second}
 	downstream, err := dialer.DialContext(ctx, "tcp", net.JoinHostPort(endpoint.Host, fmt.Sprint(endpoint.Port)))
 	if err != nil {
 		return fmt.Errorf("dial xray SOCKS bridge: %w", err)
 	}
 	defer downstream.Close()
-	if err := negotiateNoAuth(downstream); err != nil {
+	if err := negotiatePasswordAuth(downstream, credential); err != nil {
 		return err
 	}
 	if _, err := downstream.Write(request.Raw); err != nil {
@@ -101,16 +101,32 @@ func validSocksDomain(domain string) bool {
 	return true
 }
 
-func negotiateNoAuth(conn net.Conn) error {
-	if _, err := conn.Write([]byte{5, 1, 0}); err != nil {
+func negotiatePasswordAuth(conn net.Conn, credential BridgeCredential) error {
+	if credential.Username == "" || len(credential.Username) > 255 || credential.Password == "" || len(credential.Password) > 255 {
+		return fmt.Errorf("invalid xray SOCKS bridge credential")
+	}
+	if _, err := conn.Write([]byte{5, 1, 2}); err != nil {
 		return fmt.Errorf("write xray SOCKS authentication: %w", err)
 	}
 	response := make([]byte, 2)
 	if _, err := io.ReadFull(conn, response); err != nil {
 		return fmt.Errorf("read xray SOCKS authentication: %w", err)
 	}
-	if response[0] != 5 || response[1] != 0 {
-		return fmt.Errorf("xray SOCKS rejected no-auth method: %v", response)
+	if response[0] != 5 || response[1] != 2 {
+		return fmt.Errorf("xray SOCKS rejected password method: %v", response)
+	}
+	request := []byte{1, byte(len(credential.Username))}
+	request = append(request, credential.Username...)
+	request = append(request, byte(len(credential.Password)))
+	request = append(request, credential.Password...)
+	if _, err := conn.Write(request); err != nil {
+		return fmt.Errorf("write xray SOCKS credentials: %w", err)
+	}
+	if _, err := io.ReadFull(conn, response); err != nil {
+		return fmt.Errorf("read xray SOCKS credential response: %w", err)
+	}
+	if response[0] != 1 || response[1] != 0 {
+		return fmt.Errorf("xray SOCKS rejected bridge credentials")
 	}
 	return nil
 }

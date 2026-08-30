@@ -15,6 +15,7 @@ This fork follows [MHSanaei/3x-ui](https://github.com/MHSanaei/3x-ui) and adds a
 | Mieru transport | — | TCP and UDP, individual ports and port ranges |
 | Mieru clients | — | Multiple users with enable/disable, quota, expiry, and traffic reset support |
 | Mieru traffic | — | Per-client upload/download counters and online status |
+| Per-client routing | — | Route clients sharing one Mieru inbound through different Xray outbounds |
 | Destination visibility | — | Approximate per-client domain/IP traffic, independent of the Xray access log |
 | Mieru sharing | — | `mierus://` links, QR codes, and raw subscription output |
 | Traffic multiplier | Not available | Configurable weighted traffic accounting per inbound |
@@ -25,7 +26,7 @@ This fork follows [MHSanaei/3x-ui](https://github.com/MHSanaei/3x-ui) and adds a
 - Runs Mieru inside the panel process on Linux; no separate `mita` service or configuration file is required.
 - Supports TCP and UDP bindings, single ports, port ranges, custom listen addresses, MTU, traffic patterns, and the user-hint requirement.
 - Supports multiple clients. A 3x-ui client email is used as the Mieru username, together with its Mieru password.
-- Forwards accepted connections through an internal loopback SOCKS bridge so Xray routing rules and outbounds remain applicable.
+- Forwards accepted connections through an authenticated loopback SOCKS bridge. The Mieru username is preserved as the Xray routing user, so clients on one inbound can select different outbounds with `user` rules.
 - Integrates with existing client quota, expiry, enable/disable, traffic reset, online-state, and upload/download accounting workflows.
 
 ## Destination Traffic for Mieru
@@ -58,6 +59,7 @@ Destination byte values are estimates: traffic deltas are distributed among rece
 - The embedded Mieru runtime is supported on Linux only.
 - Use a Mieru **v3** client. Mieru major protocol versions are not compatible with each other.
 - NekoBox plugin application version `2.2.0` does not identify the bundled Mieru core version; check the downloaded APK filename or release tag.
+- Put client-specific `user` rules before broader rules for the same inbound because Xray applies the first matching routing rule.
 - Changing a Mieru inbound restarts that embedded inbound. Existing sessions may briefly disconnect.
 - Treat builds and releases from this branch as pre-release software until field testing is complete.
 

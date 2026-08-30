@@ -115,7 +115,7 @@ func TestLocalDeleteMieruStopsServerBeforeRemovingBridge(t *testing.T) {
 	}
 }
 
-func TestLocalUpdateMieruReconcilesWithoutReplacingBridge(t *testing.T) {
+func TestLocalUpdateMieruReplacesAuthenticatedBridge(t *testing.T) {
 	events := make([]string, 0)
 	manager := &fakeMieruManager{events: &events}
 	local := NewLocal(LocalDeps{
@@ -136,7 +136,7 @@ func TestLocalUpdateMieruReconcilesWithoutReplacingBridge(t *testing.T) {
 	if err := local.UpdateInbound(context.Background(), oldInbound, newInbound); err != nil {
 		t.Fatalf("UpdateInbound: %v", err)
 	}
-	if want := []string{"mieru.ensure"}; !reflect.DeepEqual(events, want) {
+	if want := []string{"xray.del", "xray.add", "mieru.ensure"}; !reflect.DeepEqual(events, want) {
 		t.Fatalf("events = %#v, want %#v", events, want)
 	}
 }
@@ -194,7 +194,17 @@ func TestLocalUpdateMieruProtocolTransitionsApplyBothRuntimes(t *testing.T) {
 func TestLocalMieruClientMutationsReconcileFullInbound(t *testing.T) {
 	events := make([]string, 0)
 	manager := &fakeMieruManager{events: &events}
-	local := NewLocal(LocalDeps{MieruManager: manager})
+	local := NewLocal(LocalDeps{
+		MieruManager: manager,
+		AddXrayInbound: func([]byte) error {
+			events = append(events, "xray.add")
+			return nil
+		},
+		DelXrayInbound: func(string) error {
+			events = append(events, "xray.del")
+			return nil
+		},
+	})
 	inbound := runtimeMieruInbound()
 
 	if err := local.AddUser(context.Background(), inbound, map[string]any{"email": "alice"}); err != nil {
@@ -206,7 +216,11 @@ func TestLocalMieruClientMutationsReconcileFullInbound(t *testing.T) {
 	if err := local.RemoveUser(context.Background(), inbound, "alice"); err != nil {
 		t.Fatalf("RemoveUser: %v", err)
 	}
-	if want := []string{"mieru.ensure", "mieru.ensure", "mieru.ensure"}; !reflect.DeepEqual(events, want) {
+	if want := []string{
+		"xray.del", "xray.add", "mieru.ensure",
+		"xray.del", "xray.add", "mieru.ensure",
+		"xray.del", "xray.add", "mieru.ensure",
+	}; !reflect.DeepEqual(events, want) {
 		t.Fatalf("events = %#v, want %#v", events, want)
 	}
 }

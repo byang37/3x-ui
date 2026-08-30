@@ -18,8 +18,9 @@ func TestBridgeTCPCountsOnlyPayload(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = listener.Close() })
+	credential := BridgeCredential{Username: "alice", Password: "bridge-secret"}
 	serverErr := make(chan error, 1)
-	go func() { serverErr <- serveFakeTCPSocks(listener) }()
+	go func() { serverErr <- serveFakeTCPSocks(listener, credential) }()
 
 	proxySide, clientSide := net.Pipe()
 	t.Cleanup(func() {
@@ -32,7 +33,9 @@ func TestBridgeTCPCountsOnlyPayload(t *testing.T) {
 	bridgeErr := make(chan error, 1)
 	endpoint := BridgeEndpoint{Host: "127.0.0.1", Port: listener.Addr().(*net.TCPAddr).Port}
 	request := ProxyRequest{Command: socksConnect, Raw: []byte{5, 1, 0, 1, 1, 2, 3, 4, 0, 80}}
-	go func() { bridgeErr <- bridgeRequest(context.Background(), endpoint, proxySide, request, session) }()
+	go func() {
+		bridgeErr <- bridgeRequest(context.Background(), endpoint, credential, proxySide, request, session)
+	}()
 
 	response := make([]byte, 10)
 	if _, err := io.ReadFull(clientSide, response); err != nil {
@@ -91,7 +94,7 @@ func TestDestinationFromSocksRequestNormalizesAndValidatesDomain(t *testing.T) {
 	}
 }
 
-func serveFakeTCPSocks(listener net.Listener) error {
+func serveFakeTCPSocks(listener net.Listener, credential BridgeCredential) error {
 	conn, err := listener.Accept()
 	if err != nil {
 		return err
@@ -101,10 +104,13 @@ func serveFakeTCPSocks(listener net.Listener) error {
 	if _, err := io.ReadFull(conn, auth); err != nil {
 		return err
 	}
-	if !bytes.Equal(auth, []byte{5, 1, 0}) {
+	if !bytes.Equal(auth, []byte{5, 1, 2}) {
 		return fmt.Errorf("auth request = %v", auth)
 	}
-	if _, err := conn.Write([]byte{5, 0}); err != nil {
+	if _, err := conn.Write([]byte{5, 2}); err != nil {
+		return err
+	}
+	if err := readFakePasswordAuth(conn, credential.Username, credential.Password); err != nil {
 		return err
 	}
 	request := make([]byte, 10)
@@ -134,8 +140,9 @@ func TestBridgeUDPCountsOnlyDatagramPayload(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = listener.Close() })
+	credential := BridgeCredential{Username: "alice", Password: "bridge-secret"}
 	serverErr := make(chan error, 1)
-	go func() { serverErr <- serveFakeUDPSocks(listener) }()
+	go func() { serverErr <- serveFakeUDPSocks(listener, credential) }()
 
 	proxySide, clientSide := net.Pipe()
 	t.Cleanup(func() {
@@ -149,7 +156,9 @@ func TestBridgeUDPCountsOnlyDatagramPayload(t *testing.T) {
 	bridgeErr := make(chan error, 1)
 	endpoint := BridgeEndpoint{Host: "127.0.0.1", Port: listener.Addr().(*net.TCPAddr).Port}
 	request := ProxyRequest{Command: socksUDPAssociate, Raw: []byte{5, 3, 0, 1, 0, 0, 0, 0, 0, 0}}
-	go func() { bridgeErr <- bridgeRequest(context.Background(), endpoint, proxySide, request, session) }()
+	go func() {
+		bridgeErr <- bridgeRequest(context.Background(), endpoint, credential, proxySide, request, session)
+	}()
 
 	response := make([]byte, 10)
 	if _, err := io.ReadFull(clientSide, response); err != nil {
@@ -193,7 +202,7 @@ func TestBridgeUDPCountsOnlyDatagramPayload(t *testing.T) {
 	}
 }
 
-func serveFakeUDPSocks(listener net.Listener) error {
+func serveFakeUDPSocks(listener net.Listener, credential BridgeCredential) error {
 	conn, err := listener.Accept()
 	if err != nil {
 		return err
@@ -203,10 +212,13 @@ func serveFakeUDPSocks(listener net.Listener) error {
 	if _, err := io.ReadFull(conn, auth); err != nil {
 		return err
 	}
-	if !bytes.Equal(auth, []byte{5, 1, 0}) {
+	if !bytes.Equal(auth, []byte{5, 1, 2}) {
 		return fmt.Errorf("auth request = %v", auth)
 	}
-	if _, err := conn.Write([]byte{5, 0}); err != nil {
+	if _, err := conn.Write([]byte{5, 2}); err != nil {
+		return err
+	}
+	if err := readFakePasswordAuth(conn, credential.Username, credential.Password); err != nil {
 		return err
 	}
 	request := make([]byte, 10)
@@ -235,6 +247,22 @@ func serveFakeUDPSocks(listener net.Listener) error {
 		return fmt.Errorf("UDP upload = %v, want %v", buf[:n], wantUpload)
 	}
 	_, err = udpConn.WriteToUDP(socksUDPDatagram([4]byte{8, 8, 8, 8}, 53, []byte("pong!!")), sender)
+	return err
+}
+
+func readFakePasswordAuth(conn net.Conn, username, password string) error {
+	request := make([]byte, 3+len(username)+len(password))
+	if _, err := io.ReadFull(conn, request); err != nil {
+		return err
+	}
+	want := []byte{1, byte(len(username))}
+	want = append(want, username...)
+	want = append(want, byte(len(password)))
+	want = append(want, password...)
+	if !bytes.Equal(request, want) {
+		return fmt.Errorf("password auth request = %v, want %v", request, want)
+	}
+	_, err := conn.Write([]byte{1, 0})
 	return err
 }
 

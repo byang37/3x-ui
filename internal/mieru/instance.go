@@ -25,12 +25,27 @@ func (i *instance) acceptLoop() {
 			return
 		}
 		session := i.traffic.Begin(i.config.ID, i.config.Tag, accepted.User, accepted.Conn)
+		credential, ok := i.bridgeCredential(accepted.User)
+		if !ok {
+			session.Close()
+			_ = accepted.Conn.Close()
+			continue
+		}
 		go func() {
 			defer session.Close()
 			defer accepted.Conn.Close()
-			_ = bridgeRequest(context.Background(), i.endpoint, accepted.Conn, accepted.Request, session)
+			_ = bridgeRequest(context.Background(), i.endpoint, credential, accepted.Conn, accepted.Request, session)
 		}()
 	}
+}
+
+func (i *instance) bridgeCredential(name string) (BridgeCredential, bool) {
+	for _, user := range i.config.Users {
+		if user.Name == name {
+			return BridgeCredentialFor(i.config.ID, user), true
+		}
+	}
+	return BridgeCredential{}, false
 }
 
 func (i *instance) stop() {

@@ -566,9 +566,12 @@ func TestInjectMieruBridgeUsesLogicalTagAndUDP(t *testing.T) {
 	mieru.ReleaseBridge(inboundID)
 	t.Cleanup(func() { mieru.ReleaseBridge(inboundID) })
 	cfg := egressTestConfig()
-	inbound := &model.Inbound{Id: inboundID, Tag: "cm-entry", Protocol: model.Mieru, Enable: true}
+	inbound := &model.Inbound{
+		Id: inboundID, Tag: "cm-entry", Protocol: model.Mieru, Enable: true,
+		Settings: `{"clients":[{"email":"alice","password":"secret","enable":true}],"portBindings":[{"port":443,"protocol":"TCP"}]}`,
+	}
 
-	if err := injectMieruBridge(cfg, inbound); err != nil {
+	if err := injectMieruBridge(cfg, inbound, []mieru.User{{Name: "alice", Password: "secret"}}); err != nil {
 		t.Fatalf("injectMieruBridge: %v", err)
 	}
 	if len(cfg.InboundConfigs) != 2 {
@@ -582,13 +585,14 @@ func TestInjectMieruBridgeUsesLogicalTagAndUDP(t *testing.T) {
 		t.Fatalf("listen = %s, want loopback", bridge.Listen)
 	}
 	var settings struct {
-		Auth string `json:"auth"`
-		UDP  bool   `json:"udp"`
+		Auth     string              `json:"auth"`
+		UDP      bool                `json:"udp"`
+		Accounts []map[string]string `json:"accounts"`
 	}
 	if err := json.Unmarshal(bridge.Settings, &settings); err != nil {
 		t.Fatalf("settings: %v", err)
 	}
-	if settings.Auth != "noauth" || !settings.UDP {
+	if settings.Auth != "password" || !settings.UDP || len(settings.Accounts) != 1 || settings.Accounts[0]["user"] != "alice" {
 		t.Fatalf("settings = %+v", settings)
 	}
 }
@@ -598,7 +602,7 @@ func TestInjectMieruBridgeRejectsTagCollision(t *testing.T) {
 	cfg.InboundConfigs = append(cfg.InboundConfigs, xray.InboundConfig{Tag: "cm-entry", Protocol: "vless", Port: 443})
 	inbound := &model.Inbound{Id: 9102, Tag: "cm-entry", Protocol: model.Mieru, Enable: true}
 
-	err := injectMieruBridge(cfg, inbound)
+	err := injectMieruBridge(cfg, inbound, nil)
 	if !errors.Is(err, errMieruBridgeTagCollision) {
 		t.Fatalf("error = %v, want errMieruBridgeTagCollision", err)
 	}

@@ -11,6 +11,7 @@ import (
 	"sync"
 
 	"github.com/mhsanaei/3x-ui/v3/internal/config"
+	"github.com/mhsanaei/3x-ui/v3/internal/database"
 	"github.com/mhsanaei/3x-ui/v3/internal/database/model"
 	"github.com/mhsanaei/3x-ui/v3/internal/logger"
 	"github.com/mhsanaei/3x-ui/v3/internal/mieru"
@@ -371,7 +372,18 @@ func (s *XrayService) GetXrayConfig() (*xray.Config, error) {
 		if inbound.Protocol != model.Mieru || !inbound.Enable || inbound.NodeID != nil {
 			continue
 		}
-		if err := injectMieruBridge(xrayConfig, inbound); err != nil {
+		runtimeInbound, err := s.inboundService.buildInboundForLocalRuntime(database.GetDB(), inbound)
+		if err != nil {
+			return nil, err
+		}
+		config, err := mieru.ParseInbound(runtimeInbound)
+		if errors.Is(err, mieru.ErrNoUsers) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		if err := injectMieruBridge(xrayConfig, inbound, config.Users); err != nil {
 			return nil, err
 		}
 	}
@@ -606,7 +618,7 @@ const mtprotoEgressSocksSettings = `{"auth":"noauth","udp":false}`
 
 var errMieruBridgeTagCollision = errors.New("mieru bridge tag collides with an xray inbound")
 
-func injectMieruBridge(cfg *xray.Config, inbound *model.Inbound) error {
+func injectMieruBridge(cfg *xray.Config, inbound *model.Inbound, users []mieru.User) error {
 	if cfg == nil || inbound == nil || inbound.Id <= 0 || inbound.Tag == "" {
 		return fmt.Errorf("invalid mieru bridge input")
 	}
@@ -615,7 +627,7 @@ func injectMieruBridge(cfg *xray.Config, inbound *model.Inbound) error {
 			return fmt.Errorf("%w: %s", errMieruBridgeTagCollision, inbound.Tag)
 		}
 	}
-	bridge, err := mieru.XrayBridgeInbound(inbound.Id, inbound.Tag)
+	bridge, err := mieru.XrayBridgeInbound(inbound.Id, inbound.Tag, users)
 	if err != nil {
 		return err
 	}

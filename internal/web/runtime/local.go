@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"reflect"
 	"strconv"
 	"strings"
 	"sync"
@@ -70,7 +71,7 @@ func (l *Local) AddInbound(_ context.Context, ib *model.Inbound) error {
 		if err != nil {
 			return err
 		}
-		bridge, err := mieru.XrayBridgeInbound(ib.Id, ib.Tag)
+		bridge, err := mieru.XrayBridgeInbound(ib.Id, ib.Tag, config.Users)
 		if err != nil {
 			return err
 		}
@@ -165,7 +166,11 @@ func (l *Local) updateMieruInbound(ctx context.Context, oldIb, newIb *model.Inbo
 	if err != nil {
 		return err
 	}
-	return l.mieruManager().Ensure(config)
+	oldConfig, oldErr := mieru.ParseInbound(oldIb)
+	if oldErr == nil && reflect.DeepEqual(oldConfig.Users, config.Users) {
+		return l.mieruManager().Ensure(config)
+	}
+	return l.replaceMieruBridge(config)
 }
 
 // updateMtprotoInbound applies an inbound update without the Del+Add sequence
@@ -291,6 +296,24 @@ func (l *Local) reconcileMieru(inbound *model.Inbound) error {
 		return l.delXrayInbound(inbound.Tag)
 	}
 	if err != nil {
+		return err
+	}
+	return l.replaceMieruBridge(config)
+}
+
+func (l *Local) replaceMieruBridge(config mieru.InstanceConfig) error {
+	bridge, err := mieru.XrayBridgeInbound(config.ID, config.Tag, config.Users)
+	if err != nil {
+		return err
+	}
+	body, err := json.MarshalIndent(bridge, "", "  ")
+	if err != nil {
+		return err
+	}
+	if err := l.delXrayInbound(config.Tag); err != nil {
+		return err
+	}
+	if err := l.addXrayInbound(body); err != nil {
 		return err
 	}
 	return l.mieruManager().Ensure(config)
