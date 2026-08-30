@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"net"
+	"strconv"
 	"sync"
 	"testing"
 	"time"
@@ -51,6 +52,30 @@ func (s *fakeRuntimeServer) counts() (int, int) {
 	s.startMu.Lock()
 	defer s.startMu.Unlock()
 	return s.started, s.stopped
+}
+
+type blockingStopRuntimeServer struct {
+	*fakeRuntimeServer
+	stopEntered chan struct{}
+	releaseStop chan struct{}
+	stopOnce    sync.Once
+}
+
+func newBlockingStopRuntimeServer() *blockingStopRuntimeServer {
+	return &blockingStopRuntimeServer{
+		fakeRuntimeServer: newFakeRuntimeServer(),
+		stopEntered:       make(chan struct{}),
+		releaseStop:       make(chan struct{}),
+	}
+}
+
+func (s *blockingStopRuntimeServer) Stop() error {
+	s.stopOnce.Do(func() {
+		close(s.stopEntered)
+		<-s.releaseStop
+		_ = s.fakeRuntimeServer.Stop()
+	})
+	return nil
 }
 
 func TestManagerKeepsMultipleUnchangedInstances(t *testing.T) {
@@ -155,6 +180,146 @@ func TestManagerReconcileRemovesMissingInbound(t *testing.T) {
 	_, stopped := servers[second.ID].counts()
 	if stopped != 1 {
 		t.Fatalf("removed server stopped %d times, want 1", stopped)
+	}
+}
+
+func TestManagerRemoveSerializesBridgeReleaseWithReconcile(t *testing.T) {
+	var createdMu sync.Mutex
+	var created []*fakeRuntimeServer
+	blocking := newBlockingStopRuntimeServer()
+	factory := func(InstanceConfig) (runtimeServer, error) {
+		createdMu.Lock()
+		defer createdMu.Unlock()
+		if len(created) == 0 {
+			created = append(created, blocking.fakeRuntimeServer)
+			return blocking, nil
+		}
+		server := newFakeRuntimeServer()
+		created = append(created, server)
+		return server, nil
+	}
+	manager := newManagerWithFactory(factory)
+	t.Cleanup(manager.StopAll)
+	config := managerTestConfig(9207, "serialized-remove", []User{{Name: "alice", Password: "secret"}})
+	if err := manager.Ensure(config); err != nil {
+		t.Fatalf("Ensure initial instance: %v", err)
+	}
+
+	removeDone := make(chan struct{})
+	go func() {
+		manager.Remove(config.ID)
+		close(removeDone)
+	}()
+	select {
+	case <-blocking.stopEntered:
+	case <-time.After(time.Second):
+		t.Fatal("Remove did not enter server Stop")
+	}
+
+	reconcileDone := make(chan error, 1)
+	go func() { reconcileDone <- manager.Reconcile([]InstanceConfig{config}) }()
+	select {
+	case err := <-reconcileDone:
+		t.Fatalf("Reconcile completed before Remove released its bridge: %v", err)
+	case <-time.After(100 * time.Millisecond):
+	}
+
+	close(blocking.releaseStop)
+	select {
+	case <-removeDone:
+	case <-time.After(time.Second):
+		t.Fatal("Remove did not complete")
+	}
+	select {
+	case err := <-reconcileDone:
+		if err != nil {
+			t.Fatalf("Reconcile: %v", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("Reconcile did not complete")
+	}
+
+	endpoint, err := BridgeFor(config.ID)
+	if err != nil {
+		t.Fatalf("BridgeFor: %v", err)
+	}
+	manager.mu.Lock()
+	current := manager.instances[config.ID]
+	manager.mu.Unlock()
+	if current == nil {
+		t.Fatal("recreated instance missing")
+	}
+	if current.endpoint != endpoint {
+		t.Fatalf("recreated endpoint = %+v, want %+v", current.endpoint, endpoint)
+	}
+	if manager.Len() != 1 {
+		t.Fatalf("manager length = %d, want 1", manager.Len())
+	}
+	createdMu.Lock()
+	createdCount := len(created)
+	createdMu.Unlock()
+	if createdCount != 2 {
+		t.Fatalf("created %d servers, want 2", createdCount)
+	}
+}
+
+func TestManagerEnsureRepairsBridgeEndpointDrift(t *testing.T) {
+	var createdMu sync.Mutex
+	var created []*fakeRuntimeServer
+	manager := newManagerWithFactory(func(InstanceConfig) (runtimeServer, error) {
+		server := newFakeRuntimeServer()
+		createdMu.Lock()
+		created = append(created, server)
+		createdMu.Unlock()
+		return server, nil
+	})
+	t.Cleanup(manager.StopAll)
+	config := managerTestConfig(9208, "endpoint-drift", []User{{Name: "alice", Password: "secret"}})
+	if err := manager.Ensure(config); err != nil {
+		t.Fatalf("Ensure initial instance: %v", err)
+	}
+	manager.mu.Lock()
+	initial := manager.instances[config.ID]
+	manager.mu.Unlock()
+	if initial == nil {
+		t.Fatal("initial instance missing")
+	}
+
+	ReleaseBridge(config.ID)
+	reservation, err := net.Listen("tcp4", net.JoinHostPort(initial.endpoint.Host, strconv.Itoa(initial.endpoint.Port)))
+	if err != nil {
+		t.Fatalf("reserve old bridge endpoint: %v", err)
+	}
+	t.Cleanup(func() { _ = reservation.Close() })
+	wantEndpoint, err := BridgeFor(config.ID)
+	if err != nil {
+		t.Fatalf("BridgeFor new endpoint: %v", err)
+	}
+	if wantEndpoint == initial.endpoint {
+		t.Fatalf("new endpoint = %+v, want a different endpoint from %+v", wantEndpoint, initial.endpoint)
+	}
+
+	if err := manager.Ensure(config); err != nil {
+		t.Fatalf("Ensure after endpoint drift: %v", err)
+	}
+	manager.mu.Lock()
+	current := manager.instances[config.ID]
+	manager.mu.Unlock()
+	if current == nil {
+		t.Fatal("repaired instance missing")
+	}
+	if current.endpoint != wantEndpoint {
+		t.Fatalf("instance endpoint = %+v, want %+v", current.endpoint, wantEndpoint)
+	}
+	createdMu.Lock()
+	createdCount := len(created)
+	createdMu.Unlock()
+	if createdCount != 2 {
+		t.Fatalf("created %d servers, want 2", createdCount)
+	}
+	_, stopped := initial.server.(*fakeRuntimeServer).counts()
+	if stopped != 1 {
+		t.Fatalf("initial server stopped %d times, want 1", stopped)
 	}
 }
 

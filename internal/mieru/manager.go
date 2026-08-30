@@ -37,19 +37,20 @@ func (m *Manager) Ensure(config InstanceConfig) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	current := m.instances[config.ID]
-	if current != nil && reflect.DeepEqual(current.config, config) {
+	endpoint, err := BridgeFor(config.ID)
+	if err != nil {
+		return err
+	}
+	if current != nil && current.endpoint == endpoint && reflect.DeepEqual(current.config, config) {
 		return nil
 	}
 	server, err := m.factory(config)
 	if err != nil {
 		return err
 	}
-	endpoint, err := BridgeFor(config.ID)
-	if err != nil {
-		return err
-	}
 	if current != nil {
 		current.stop()
+		delete(m.instances, config.ID)
 		for _, email := range revokedUsers(current.config.Users, config.Users) {
 			m.traffic.CloseClient(config.ID, email)
 		}
@@ -88,12 +89,12 @@ func (m *Manager) Remove(inboundID int) {
 	m.mu.Lock()
 	current := m.instances[inboundID]
 	delete(m.instances, inboundID)
-	m.mu.Unlock()
 	if current != nil {
 		current.stop()
 	}
-	m.traffic.CloseInbound(inboundID)
 	ReleaseBridge(inboundID)
+	m.mu.Unlock()
+	m.traffic.CloseInbound(inboundID)
 }
 
 func (m *Manager) StopAll() {
