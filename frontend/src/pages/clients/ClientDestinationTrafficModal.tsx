@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   Alert,
@@ -63,8 +63,10 @@ export default function ClientDestinationTrafficModal({
   const [order, setOrder] = useState<DestinationSortOrder>('desc');
   const [page, setPage] = useState(1);
 
-  useEffect(() => {
-    if (!open) return;
+  const openClientId = open ? clientId : null;
+  const [syncedClientId, setSyncedClientId] = useState(openClientId);
+  if (openClientId !== syncedClientId) {
+    setSyncedClientId(openClientId);
     setRange('24h');
     setType('all');
     setSearchInput('');
@@ -72,7 +74,7 @@ export default function ClientDestinationTrafficModal({
     setSort('actual');
     setOrder('desc');
     setPage(1);
-  }, [open, clientId]);
+  }
 
   const params = useMemo<ClientDestinationQueryParams>(() => ({
     range,
@@ -198,6 +200,7 @@ export default function ClientDestinationTrafficModal({
           onChange={(value) => { setType(value); setPage(1); }}
         />
         <Input.Search
+          aria-label={t('pages.clients.searchDestination')}
           value={searchInput}
           maxLength={253}
           allowClear
@@ -207,7 +210,7 @@ export default function ClientDestinationTrafficModal({
           onSearch={(value) => { setSearch(value.trim()); setPage(1); }}
         />
         <Button
-          icon={<ReloadOutlined />}
+          icon={<ReloadOutlined aria-hidden />}
           loading={fetching}
           aria-label={t('pages.clients.refresh')}
           onClick={() => void refetch()}

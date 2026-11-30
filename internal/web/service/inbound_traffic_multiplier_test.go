@@ -5,6 +5,7 @@ import (
 
 	"github.com/mhsanaei/3x-ui/v3/internal/database"
 	"github.com/mhsanaei/3x-ui/v3/internal/database/model"
+	"github.com/mhsanaei/3x-ui/v3/internal/web/runtime"
 	"github.com/mhsanaei/3x-ui/v3/internal/xray"
 )
 
@@ -99,5 +100,26 @@ func TestAddTrafficSaturatesMultipliedTrafficCounters(t *testing.T) {
 	gotClient := readTraffic(t, db, "saturated@x")
 	if gotClient.Up != database.TrafficMax || gotClient.Down != database.TrafficMax {
 		t.Fatalf("client traffic: up=%d down=%d, want saturation at %d", gotClient.Up, gotClient.Down, database.TrafficMax)
+	}
+}
+
+func TestSetRemoteTrafficRetainsMultiplierOnAdoptionAndUpdate(t *testing.T) {
+	setupConflictDB(t)
+	svc := &InboundService{}
+	for _, tc := range []struct{ value, want float64 }{{2.5, 2.5}, {3, 3}, {0, 1}} {
+		snapshot := &runtime.TrafficSnapshot{Inbounds: []*model.Inbound{{
+			Tag: "node-multiplier", Port: 43003, Protocol: model.VLESS, Enable: true,
+			Settings: `{"clients":[]}`, TrafficMultiplier: tc.value,
+		}}}
+		if _, err := svc.setRemoteTrafficLocked(1, snapshot, false, false); err != nil {
+			t.Fatal(err)
+		}
+		var stored model.Inbound
+		if err := database.GetDB().Where("node_id = ?", 1).First(&stored).Error; err != nil {
+			t.Fatal(err)
+		}
+		if stored.TrafficMultiplier != tc.want {
+			t.Fatalf("multiplier = %v, want %v", stored.TrafficMultiplier, tc.want)
+		}
 	}
 }
