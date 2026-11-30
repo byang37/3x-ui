@@ -77,7 +77,15 @@ func splitMovedClientTraffics(clientTraffics []*xray.ClientTraffic) ([]*xray.Cli
 
 // NewXrayTrafficJob creates a new traffic collection job instance.
 func NewXrayTrafficJob() *XrayTrafficJob {
-	return &XrayTrafficJob{destinationCollector: service.DefaultDestinationTrafficCollector()}
+	return &XrayTrafficJob{destinationCollector: lazyDestinationTrafficCollector{}}
+}
+
+// The job is constructed during package initialization, before the database opens.
+// Resolve the shared collector on the first runtime poll, not in the constructor.
+type lazyDestinationTrafficCollector struct{}
+
+func (lazyDestinationTrafficCollector) Collect(rows []*xray.ClientTraffic, now time.Time) error {
+	return service.DefaultDestinationTrafficCollector().Collect(rows, now)
 }
 
 func collectDestinationTraffic(collector destinationTrafficCollector, rows []*xray.ClientTraffic, now time.Time) error {
