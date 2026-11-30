@@ -1301,7 +1301,7 @@ export const sections: readonly Section[] = [
           { name: 'range', in: 'query', type: 'string', desc: '24h | 7d | 30d. Defaults to 24h.' },
           { name: 'type', in: 'query', type: 'string', desc: 'all | domain | ip | unknown. Defaults to all.' },
           { name: 'search', in: 'query', type: 'string', desc: 'Literal case-insensitive domain/IP substring, capped at 253 bytes.' },
-          { name: 'sort', in: 'query', type: 'string', desc: 'actual | billed | connections | lastSeen | target.' },
+          { name: 'sort', in: 'query', type: 'string', desc: 'actual | billed | connections | lastSeen | target | targetType | actualUp | actualDown.' },
           { name: 'order', in: 'query', type: 'string', desc: 'asc | desc.' },
           { name: 'page', in: 'query', type: 'integer', desc: '1-indexed page number.' },
           { name: 'pageSize', in: 'query', type: 'integer', desc: 'Rows per page, capped at 100.' },

@@ -221,7 +221,7 @@ export const ClientHydrateSchema = z.object({
 
 export const DestinationRangeSchema = z.enum(['24h', '7d', '30d']);
 export const DestinationTypeFilterSchema = z.enum(['all', 'domain', 'ip', 'unknown']);
-export const DestinationSortSchema = z.enum(['actual', 'billed', 'connections', 'lastSeen', 'target']);
+export const DestinationSortSchema = z.enum(['actual', 'billed', 'connections', 'lastSeen', 'target', 'targetType', 'actualUp', 'actualDown']);
 export const DestinationSortOrderSchema = z.enum(['asc', 'desc']);
 
 export const ClientDestinationItemSchema = z.object({

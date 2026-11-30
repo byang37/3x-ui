@@ -92,6 +92,7 @@ export default function ClientDestinationTrafficModal({
       title: t('pages.clients.destination'),
       dataIndex: 'target',
       key: 'target',
+      sortOrder: sort === 'target' ? (order === 'asc' ? 'ascend' : 'descend') : null,
       sorter: true,
       render: (_value, item) => targetLabel(item, t('pages.clients.unknown')),
     },
@@ -99,6 +100,8 @@ export default function ClientDestinationTrafficModal({
       title: t('pages.clients.destinationType'),
       dataIndex: 'targetType',
       key: 'targetType',
+      sortOrder: sort === 'targetType' ? (order === 'asc' ? 'ascend' : 'descend') : null,
+      sorter: true,
       responsive: ['md'],
       render: (value: ClientDestinationItem['targetType']) => t(`pages.clients.${value}`),
     },
@@ -106,6 +109,8 @@ export default function ClientDestinationTrafficModal({
       title: t('pages.clients.upload'),
       dataIndex: 'actualUp',
       key: 'actualUp',
+      sortOrder: sort === 'actualUp' ? (order === 'asc' ? 'ascend' : 'descend') : null,
+      sorter: true,
       responsive: ['md'],
       render: (value: number) => SizeFormatter.sizeFormat(value),
     },
@@ -113,6 +118,8 @@ export default function ClientDestinationTrafficModal({
       title: t('pages.clients.download'),
       dataIndex: 'actualDown',
       key: 'actualDown',
+      sortOrder: sort === 'actualDown' ? (order === 'asc' ? 'ascend' : 'descend') : null,
+      sorter: true,
       responsive: ['md'],
       render: (value: number) => SizeFormatter.sizeFormat(value),
     },
@@ -138,6 +145,7 @@ export default function ClientDestinationTrafficModal({
       title: t('pages.clients.connections'),
       dataIndex: 'connectionCount',
       key: 'connections',
+      sortOrder: sort === 'connections' ? (order === 'asc' ? 'ascend' : 'descend') : null,
       sorter: true,
       responsive: ['sm'],
     },
@@ -145,18 +153,19 @@ export default function ClientDestinationTrafficModal({
       title: t('pages.clients.lastSeen'),
       dataIndex: 'lastSeen',
       key: 'lastSeen',
+      sortOrder: sort === 'lastSeen' ? (order === 'asc' ? 'ascend' : 'descend') : null,
       sorter: true,
       responsive: ['lg'],
       render: (value: number) => (value > 0 ? IntlUtil.formatDate(value * 1000) : '-'),
     },
   ], [order, sort, t]);
 
-  const handleTableChange: TableProps<ClientDestinationItem>['onChange'] = (pagination, _filters, sorterState) => {
-    setPage(pagination.current ?? 1);
+  const handleTableChange: TableProps<ClientDestinationItem>['onChange'] = (pagination, _filters, sorterState, extra) => {
+    setPage(extra.action === 'sort' ? 1 : (pagination.current ?? 1));
     const selected = Array.isArray(sorterState) ? sorterState[0] : sorterState;
     if (!selected?.order) return;
     const key = String(selected.columnKey ?? 'actual');
-    if (['actual', 'billed', 'connections', 'lastSeen', 'target'].includes(key)) {
+    if (['actual', 'billed', 'connections', 'lastSeen', 'target', 'targetType', 'actualUp', 'actualDown'].includes(key)) {
       setSort(key as DestinationSort);
       setOrder(selected.order === 'ascend' ? 'asc' : 'desc');
     }
@@ -250,11 +259,12 @@ export default function ClientDestinationTrafficModal({
         size="small"
         loading={loading}
         columns={columns}
+        sortDirections={['descend', 'ascend', 'descend']}
         dataSource={data?.items ?? []}
         scroll={{ x: 760 }}
         locale={{ emptyText: t('pages.clients.noDestinationData') }}
         pagination={{
-          current: data?.page ?? page,
+          current: page,
           pageSize: data?.pageSize ?? PAGE_SIZE,
           total: data?.total ?? 0,
           showSizeChanger: false,

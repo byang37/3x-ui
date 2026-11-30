@@ -22,6 +22,9 @@ const (
 	DestinationSortConnections = "connections"
 	DestinationSortLastSeen    = "lastSeen"
 	DestinationSortTarget      = "target"
+	DestinationSortTargetType  = "targetType"
+	DestinationSortActualUp    = "actualUp"
+	DestinationSortActualDown  = "actualDown"
 	DestinationOrderAscending  = "asc"
 	DestinationOrderDescending = "desc"
 
@@ -193,7 +196,7 @@ func normalizeClientDestinationQuery(query ClientDestinationQuery) (ClientDestin
 		query.Sort = DestinationSortActual
 	}
 	switch query.Sort {
-	case DestinationSortActual, DestinationSortBilled, DestinationSortConnections, DestinationSortLastSeen, DestinationSortTarget:
+	case DestinationSortActual, DestinationSortBilled, DestinationSortConnections, DestinationSortLastSeen, DestinationSortTarget, DestinationSortTargetType, DestinationSortActualUp, DestinationSortActualDown:
 	default:
 		return query, fmt.Errorf("invalid sort %q", query.Sort)
 	}
@@ -242,6 +245,12 @@ func clientDestinationRangeDB(db *gorm.DB, clientID int, destinationRange string
 
 func clientDestinationSortExpression(sortKey string) string {
 	switch sortKey {
+	case DestinationSortTargetType:
+		return "target_type"
+	case DestinationSortActualUp:
+		return "actual_up"
+	case DestinationSortActualDown:
+		return "actual_down"
 	case DestinationSortBilled:
 		return "billed_up + billed_down"
 	case DestinationSortConnections:

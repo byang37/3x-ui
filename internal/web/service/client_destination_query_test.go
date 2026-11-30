@@ -88,3 +88,41 @@ func newQueryDestinationRow(clientID, inboundID int, at time.Time, granularity, 
 		ConnectionCount: connections, LastSeen: at.Unix(),
 	}
 }
+
+func TestQueryClientDestinationsAllColumnSorts(t *testing.T) {
+	db := openDestinationCollectorTestDB(t)
+	now := time.Now().UTC()
+	clientID, ids := seedDestinationClient(t, db, "sort-client", model.Inbound{Tag: "sort-in", TrafficMultiplier: 1})
+	rows := []model.ClientDestinationTraffic{
+		newQueryDestinationRow(clientID, ids[0], now.Add(-time.Hour), model.DestinationGranularityFiveMinute, "a.example", "domain", 10, 90, 2),
+		newQueryDestinationRow(clientID, ids[0], now.Add(-2*time.Hour), model.DestinationGranularityFiveMinute, "z.example", "ip", 40, 20, 5),
+	}
+	if err := db.Create(&rows).Error; err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ key, first string }{
+		{"target", "a.example"}, {"targetType", "a.example"}, {"actualUp", "a.example"},
+		{"actualDown", "z.example"}, {"actual", "z.example"}, {"billed", "z.example"},
+		{"connections", "a.example"}, {"lastSeen", "z.example"},
+	} {
+		t.Run(tc.key, func(t *testing.T) {
+			for _, order := range []string{"asc", "desc"} {
+				page, err := queryClientDestinations(db, clientID, ClientDestinationQuery{Sort: tc.key, Order: order, PageSize: 1}, now, ClientDestinationCollectorStatus{})
+				if err != nil {
+					t.Fatal(err)
+				}
+				want := tc.first
+				if order == "desc" {
+					if want == "a.example" {
+						want = "z.example"
+					} else {
+						want = "a.example"
+					}
+				}
+				if len(page.Items) != 1 || page.Items[0].Target != want {
+					t.Fatalf("%s: got %+v, want %s", order, page.Items, want)
+				}
+			}
+		})
+	}
+}

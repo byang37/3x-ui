@@ -83,6 +83,7 @@ beforeEach(async () => {
 
 afterEach(() => {
   vi.clearAllMocks();
+  vi.restoreAllMocks();
 });
 
 describe('ClientDestinationTrafficModal', () => {
@@ -102,6 +103,25 @@ describe('ClientDestinationTrafficModal', () => {
     expect(lastParams()).toMatchObject({
       range: '24h', type: 'all', search: '', sort: 'actual', order: 'desc', page: 1,
     });
+  });
+
+  it.each([
+    ['Destination', 'target'], ['Destination type', 'targetType'],
+    ['Upload', 'actualUp'], ['Download', 'actualDown'],
+    ['Actual traffic', 'actual'], ['Billed traffic', 'billed'],
+    ['Connections', 'connections'], ['Last seen', 'lastSeen'],
+  ])('toggles %s on every repeated click', async (label, key) => {
+    const matchMedia = window.matchMedia;
+    vi.spyOn(window, 'matchMedia').mockImplementation((query) => ({ ...matchMedia(query), matches: true }));
+    renderWithProviders(
+      <ClientDestinationTrafficModal open clientId={42} clientEmail="alice" onOpenChange={vi.fn()} />,
+    );
+    const header = screen.getByRole('columnheader', { name: new RegExp('^' + label + '$') });
+    for (const direction of key === 'actual' ? ['asc', 'desc', 'asc'] : ['desc', 'asc', 'desc']) {
+      fireEvent.click(header);
+      await waitFor(() => expect(lastParams()).toMatchObject({ sort: key, order: direction, page: 1 }));
+      expect(header.getAttribute('aria-sort')).toBe(direction === 'asc' ? 'ascending' : 'descending');
+    }
   });
 
   it('updates range, submits trimmed search and refreshes', async () => {

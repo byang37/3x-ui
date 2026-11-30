@@ -10559,7 +10559,7 @@
             "name": "sort",
             "in": "query",
             "required": true,
-            "description": "actual | billed | connections | lastSeen | target.",
+            "description": "actual | billed | connections | lastSeen | target | targetType | actualUp | actualDown.",
             "schema": {
               "type": "string"
             }
